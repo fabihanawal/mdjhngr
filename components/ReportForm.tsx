@@ -20,6 +20,7 @@ import {
 import { CitizenReport, ReportCategory, CandidateProfile } from '../types';
 import { CATEGORY_MAP, WARDS_LIST } from '../constants';
 import { addReportToDb } from '../services/firebase';
+import WhatsAppShareButton from './WhatsAppShareButton';
 
 interface ReportFormProps {
   onSubmit: (report: CitizenReport) => void;
@@ -104,6 +105,9 @@ const ReportForm: React.FC<ReportFormProps> = ({ onSubmit, candidate }) => {
   };
 
   if (submitted) {
+    const trackUrl = typeof window !== 'undefined' ? `${window.location.origin}/track` : '/track';
+    const reportShareText = `আমি ${candidate?.union || 'ইউনিয়ন পরিষদ'}-এর ${candidate?.designation || 'চেয়ারম্যান পদপ্রার্থী'} ${candidate?.name || 'প্রার্থী'}-এর নাগরিক সেবা পোর্টালে একটি সমস্যা/উন্নয়ন প্রস্তাব জমা দিয়েছি।\n\nবিষয়: ${formData.title}\nএলাকা: ${formData.ward}, ${formData.location}\nট্র্যাকিং কোড: ${trackingId}\n\nরিপোর্টের অবস্থা দেখুন: ${trackUrl}`;
+
     return (
       <div className="max-w-2xl mx-auto my-16 px-4">
         <div className="p-8 sm:p-12 bg-white rounded-3xl shadow-xl border border-emerald-100 text-center animate-in zoom-in duration-300">
@@ -131,16 +135,22 @@ const ReportForm: React.FC<ReportFormProps> = ({ onSubmit, candidate }) => {
             {copied && <p className="text-xs text-emerald-700 font-semibold mt-2">কোডটি কপি করা হয়েছে!</p>}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
+          <div className="flex flex-col sm:flex-row flex-wrap gap-3 justify-center">
+            <WhatsAppShareButton
+              message={reportShareText}
+              label="WhatsApp-এ শেয়ার করুন"
+              variant="primary"
+              className="px-7 py-3.5 rounded-xl"
+            />
             <Link
               to="/track"
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-8 py-3.5 rounded-xl transition-all shadow-lg flex items-center justify-center gap-2"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-7 py-3.5 rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 text-xs sm:text-sm whitespace-nowrap shrink-0"
             >
               <Search className="w-4 h-4" /> স্ট্যাটাস ট্র্যাক করুন
             </Link>
             <Link 
               to="/"
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-8 py-3.5 rounded-xl transition-all"
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-7 py-3.5 rounded-xl transition-all flex items-center justify-center text-xs sm:text-sm whitespace-nowrap shrink-0"
             >
               হোমে ফিরে যান
             </Link>

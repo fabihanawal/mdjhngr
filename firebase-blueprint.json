@@ -145,6 +145,22 @@
         "availableHours": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "title", "phone"]
+    },
+    "SocialLink": {
+      "title": "SocialLink",
+      "description": "Candidate or union portal social media link displayed in the footer",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "platform": {
+          "type": "string",
+          "enum": ["Facebook", "YouTube", "WhatsApp", "Instagram", "TikTok", "X", "LinkedIn", "Telegram", "Website"]
+        },
+        "label": { "type": "string", "maxLength": 100 },
+        "url": { "type": "string", "maxLength": 500, "pattern": "^https?://.*" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "platform", "label", "url"]
     }
   },
   "firestore": {
@@ -171,6 +187,10 @@
     "/emergencyContacts/{contactId}": {
       "schema": "EmergencyContact",
       "description": "Hotlines and emergency contacts for Badalgachhi UP"
+    },
+    "/socialLinks/{linkId}": {
+      "schema": "SocialLink",
+      "description": "Social media links for footer managed via Admin Dashboard"
     }
   }
 }

@@ -72,10 +72,29 @@ service cloud.firestore {
       allow write: if isValidId(profileId) && isAdmin();
     }
 
+    function isValidSocialLink(data) {
+      return data.keys().hasAll(['id', 'platform', 'label', 'url']) &&
+             data.keys().hasOnly(['id', 'platform', 'label', 'url', 'isActive']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.platform in ['Facebook', 'YouTube', 'WhatsApp', 'Instagram', 'TikTok', 'X', 'LinkedIn', 'Telegram', 'Website'] &&
+             data.label is string && data.label.size() > 0 && data.label.size() <= 100 &&
+             data.url is string && data.url.size() > 0 && data.url.size() <= 500 &&
+             data.url.matches('^https?://.*') &&
+             (!('isActive' in data) || data.isActive is bool);
+    }
+
     // Emergency hotlines: Public read, Admin write
     match /emergencyContacts/{contactId} {
       allow read: if true;
       allow write: if isValidId(contactId) && isAdmin();
+    }
+
+    // Social media links displayed in footer: Public read, Admin write
+    match /socialLinks/{linkId} {
+      allow read: if true;
+      allow create: if isValidId(linkId) && isAdmin() && isValidSocialLink(incoming()) && incoming().id == linkId;
+      allow update: if isValidId(linkId) && isAdmin() && isValidSocialLink(incoming()) && incoming().id == linkId;
+      allow delete: if isValidId(linkId) && isAdmin();
     }
 
     // Admins registry: only authenticated admins

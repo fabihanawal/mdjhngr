@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { CitizenReport, ReportStatus, CandidateProfile } from '../types';
 import { CATEGORY_MAP, STATUS_MAP, STATUS_COLORS } from '../constants';
+import WhatsAppShareButton from './WhatsAppShareButton';
 
 interface TrackReportProps {
   reports: CitizenReport[];
@@ -330,7 +331,13 @@ const TrackReport: React.FC<TrackReportProps> = ({ reports, candidate }) => {
               </div>
             )}
 
-            <div className="pt-4 border-t text-right">
+            <div className="pt-4 border-t flex flex-wrap items-center justify-between gap-3">
+              <WhatsAppShareButton
+                message={`নাগরিক রিপোর্ট আপডেট (${selectedReport.id}): ${selectedReport.title}\nএলাকা: ${selectedReport.ward ? `${selectedReport.ward}, ` : ''}${selectedReport.location}\nঅবস্থা: ${STATUS_MAP[selectedReport.status]}\n\nবিস্তারিত দেখুন: ${typeof window !== 'undefined' ? `${window.location.origin}/track` : '/track'}`}
+                label="WhatsApp-এ শেয়ার করুন"
+                variant="outline"
+                className="py-2.5 px-4 rounded-xl"
+              />
               <button
                 onClick={() => setSelectedReport(null)}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-3 rounded-xl text-sm"

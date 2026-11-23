@@ -25,13 +25,15 @@ import LandingPage from './components/LandingPage';
 import ReportForm from './components/ReportForm';
 import AdminDashboard from './components/AdminDashboard';
 import TrackReport from './components/TrackReport';
+import { SocialPlatformIcon, SOCIAL_PLATFORM_META } from './components/SocialIcon';
 import { 
   CitizenReport, 
   Slide, 
   CandidateProfile, 
   NewsItem, 
   ServiceContent, 
-  EmergencyContact 
+  EmergencyContact,
+  SocialLink
 } from './types';
 import { 
   INITIAL_REPORTS, 
@@ -39,7 +41,8 @@ import {
   INITIAL_CANDIDATE_DATA, 
   INITIAL_NEWS, 
   INITIAL_SERVICES,
-  INITIAL_EMERGENCY_CONTACTS
+  INITIAL_EMERGENCY_CONTACTS,
+  INITIAL_SOCIAL_LINKS
 } from './constants';
 import { 
   auth, 
@@ -51,6 +54,7 @@ import {
   subscribeNews, 
   subscribeCandidateProfile, 
   subscribeEmergencyContacts,
+  subscribeSocialLinks,
   testConnection,
   AUTHORIZED_ADMIN_EMAIL,
   checkIsAdmin
@@ -86,6 +90,15 @@ const App: React.FC = () => {
   const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>(() => {
     const saved = localStorage.getItem('badalgachhi_emergency');
     return saved ? JSON.parse(saved) : INITIAL_EMERGENCY_CONTACTS;
+  });
+
+  const [socialLinks, setSocialLinks] = useState<SocialLink[]>(() => {
+    try {
+      const saved = localStorage.getItem('badalgachhi_social_links');
+      return saved ? JSON.parse(saved) : INITIAL_SOCIAL_LINKS;
+    } catch {
+      return INITIAL_SOCIAL_LINKS;
+    }
   });
 
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
@@ -141,6 +154,15 @@ const App: React.FC = () => {
     const unsubEmergency = subscribeEmergencyContacts((updated) => {
       if (updated && updated.length > 0) setEmergencyContacts(updated);
     });
+    let hasFirestoreSocialDocs = false;
+    const unsubSocial = subscribeSocialLinks((updated) => {
+      if (updated && updated.length > 0) {
+        hasFirestoreSocialDocs = true;
+        setSocialLinks(updated);
+      } else if (hasFirestoreSocialDocs) {
+        setSocialLinks([]);
+      }
+    });
 
     return () => {
       unsubReports();
@@ -149,6 +171,7 @@ const App: React.FC = () => {
       unsubNews();
       unsubProfile();
       unsubEmergency();
+      unsubSocial();
     };
   }, []);
 
@@ -172,6 +195,10 @@ const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('badalgachhi_services', JSON.stringify(services));
   }, [services]);
+
+  useEffect(() => {
+    localStorage.setItem('badalgachhi_social_links', JSON.stringify(socialLinks));
+  }, [socialLinks]);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setNotification({ message, type });
@@ -259,6 +286,7 @@ const App: React.FC = () => {
                     news={news}
                     services={services}
                     emergencyContacts={emergencyContacts}
+                    socialLinks={socialLinks}
                     onUpdateStatus={updateReportStatus} 
                     onDeleteReport={deleteReport}
                     setSlides={setSlides}
@@ -266,6 +294,7 @@ const App: React.FC = () => {
                     setNews={setNews}
                     setServices={setServices}
                     setEmergencyContacts={setEmergencyContacts}
+                    setSocialLinks={setSocialLinks}
                     showToast={showToast}
                     onLogout={handleAdminLogout}
                   />
@@ -286,7 +315,7 @@ const App: React.FC = () => {
         </main>
 
         {/* Global Footer */}
-        <Footer candidate={mpData} />
+        <Footer candidate={mpData} socialLinks={socialLinks} />
       </div>
     </Router>
   );
@@ -535,14 +564,19 @@ const AdminLogin: React.FC<{
 };
 
 // FOOTER COMPONENT
-const Footer: React.FC<{ candidate: CandidateProfile }> = ({ candidate }) => {
+const Footer: React.FC<{ candidate: CandidateProfile; socialLinks: SocialLink[] }> = ({
+  candidate,
+  socialLinks
+}) => {
+  const activeSocialLinks = socialLinks.filter(link => link.isActive !== false && link.url);
+
   return (
     <footer className="bg-slate-900 text-white pt-16 pb-12 border-t border-slate-800">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-10 pb-12 border-b border-slate-800">
           
-          {/* Col 1: Candidate Slogan */}
-          <div className="md:col-span-2 space-y-4">
+          {/* Col 1: Candidate Slogan & Social Media */}
+          <div className="md:col-span-2 space-y-5">
             <div className="flex items-center space-x-3">
               <img 
                 src={candidate.image || '/assets/aistudio/FB_IMG_1793299488752_13af9b31.jpg'} 
@@ -565,6 +599,33 @@ const Footer: React.FC<{ candidate: CandidateProfile }> = ({ candidate }) => {
                 <Phone className="w-3.5 h-3.5 text-emerald-400" /> হটলাইন: {candidate.phone || '০১৭১১-XXXXXX'}
               </p>
             </div>
+
+            {activeSocialLinks.length > 0 && (
+              <div className="pt-2">
+                <h5 className="font-black text-[11px] uppercase tracking-widest text-emerald-400 mb-3">
+                  সামাজিক যোগাযোগ মাধ্যম
+                </h5>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {activeSocialLinks.map((link) => {
+                    const meta = SOCIAL_PLATFORM_META[link.platform] || SOCIAL_PLATFORM_META.Website;
+                    return (
+                      <a
+                        key={link.id}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={link.label || meta.defaultLabel}
+                        aria-label={link.label || meta.defaultLabel}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 shadow-sm ${meta.footerHoverClass}`}
+                      >
+                        <SocialPlatformIcon platform={link.platform} className="w-4 h-4 shrink-0" />
+                        <span>{link.label || meta.defaultLabel}</span>
+                      </a>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Col 2: Fast Navigation */}

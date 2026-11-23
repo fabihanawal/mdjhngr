@@ -28,7 +28,8 @@ import {
   CandidateProfile, 
   NewsItem, 
   ServiceContent, 
-  EmergencyContact 
+  EmergencyContact,
+  SocialLink
 } from '../types';
 
 // Initialize Firebase
@@ -330,6 +331,40 @@ export async function deleteEmergencyContactFromDb(id: string): Promise<void> {
     await deleteDoc(doc(db, 'emergencyContacts', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `emergencyContacts/${id}`);
+  }
+}
+
+// Social Media Links
+export function subscribeSocialLinks(
+  onUpdate: (links: SocialLink[]) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(collection(db, 'socialLinks'), (snapshot) => {
+    const list: SocialLink[] = [];
+    snapshot.forEach(docSnap => list.push(docSnap.data() as SocialLink));
+    onUpdate(list);
+  }, (err) => {
+    try {
+      handleFirestoreError(err, OperationType.GET, 'socialLinks');
+    } catch (e) {
+      if (onError && e instanceof Error) onError(e);
+    }
+  });
+}
+
+export async function saveSocialLinkToDb(link: SocialLink): Promise<void> {
+  try {
+    await setDoc(doc(db, 'socialLinks', link.id), link);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `socialLinks/${link.id}`);
+  }
+}
+
+export async function deleteSocialLinkFromDb(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'socialLinks', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `socialLinks/${id}`);
   }
 }
 

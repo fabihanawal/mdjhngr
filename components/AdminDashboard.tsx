@@ -40,7 +40,9 @@ import {
   Check,
   RotateCcw,
   BookOpen,
-  Info
+  Info,
+  Share2,
+  EyeOff
 } from 'lucide-react';
 import { 
   CitizenReport, 
@@ -50,9 +52,11 @@ import {
   NewsItem, 
   ServiceContent, 
   ServiceCategory,
-  EmergencyContact 
+  EmergencyContact,
+  SocialLink,
+  SocialPlatform
 } from '../types';
-import { CATEGORY_MAP, STATUS_MAP, STATUS_COLORS, SERVICE_CAT_MAP, WARDS_LIST, INITIAL_CANDIDATE_DATA } from '../constants';
+import { CATEGORY_MAP, STATUS_MAP, STATUS_COLORS, SERVICE_CAT_MAP, WARDS_LIST, INITIAL_CANDIDATE_DATA, INITIAL_SOCIAL_LINKS } from '../constants';
 import { summarizeReport, getActionPlan } from '../services/geminiService';
 import { 
   saveSlideToDb, 
@@ -65,8 +69,11 @@ import {
   deleteReportFromDb,
   saveCandidateProfileToDb,
   saveEmergencyContactToDb,
-  deleteEmergencyContactFromDb
+  deleteEmergencyContactFromDb,
+  saveSocialLinkToDb,
+  deleteSocialLinkFromDb
 } from '../services/firebase';
+import { SocialPlatformIcon, SOCIAL_PLATFORM_META } from './SocialIcon';
 
 interface AdminDashboardProps {
   reports: CitizenReport[];
@@ -75,6 +82,7 @@ interface AdminDashboardProps {
   news: NewsItem[];
   services: ServiceContent[];
   emergencyContacts?: EmergencyContact[];
+  socialLinks?: SocialLink[];
   onUpdateStatus: (id: string, status: ReportStatus, notes?: string) => void;
   onDeleteReport: (id: string) => void;
   setSlides: React.Dispatch<React.SetStateAction<Slide[]>>;
@@ -82,6 +90,7 @@ interface AdminDashboardProps {
   setNews: React.Dispatch<React.SetStateAction<NewsItem[]>>;
   setServices: React.Dispatch<React.SetStateAction<ServiceContent[]>>;
   setEmergencyContacts?: React.Dispatch<React.SetStateAction<EmergencyContact[]>>;
+  setSocialLinks?: React.Dispatch<React.SetStateAction<SocialLink[]>>;
   showToast: (msg: string, type?: 'success' | 'error') => void;
   onLogout?: () => void;
 }
@@ -93,6 +102,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   news, 
   services, 
   emergencyContacts = [],
+  socialLinks = [],
   onUpdateStatus, 
   onDeleteReport, 
   setSlides, 
@@ -100,10 +110,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   setNews, 
   setServices,
   setEmergencyContacts,
+  setSocialLinks,
   showToast,
   onLogout 
 }) => {
-  const [activeTab, setActiveTab] = useState<'reports' | 'services' | 'slideshow' | 'news' | 'profile' | 'emergency'>('reports');
+  const [activeTab, setActiveTab] = useState<'reports' | 'services' | 'slideshow' | 'news' | 'profile' | 'emergency' | 'social'>('reports');
   const [filter, setFilter] = useState<ReportStatus | 'All'>('All');
   const [search, setSearch] = useState('');
   const [selectedReport, setSelectedReport] = useState<CitizenReport | null>(null);
@@ -156,6 +167,15 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     phone: '',
     availableHours: '২৪ ঘণ্টা',
     location: ''
+  });
+
+  // Social Media Link Form State
+  const [editingSocialId, setEditingSocialId] = useState<string | null>(null);
+  const [socialForm, setSocialForm] = useState<Partial<SocialLink>>({
+    platform: 'Facebook',
+    label: SOCIAL_PLATFORM_META.Facebook.defaultLabel,
+    url: '',
+    isActive: true
   });
 
   // Candidate Profile Temp State (Full Customizability)
@@ -451,6 +471,128 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  // SOCIAL MEDIA LINKS CRUD
+  const syncUnsavedStarterSocials = async (otherLinks: SocialLink[]) => {
+    try {
+      const starterIds = new Set(INITIAL_SOCIAL_LINKS.map(s => s.id));
+      const starterLinksToPersist = otherLinks.filter(s => starterIds.has(s.id));
+      if (starterLinksToPersist.length > 0) {
+        await Promise.all(starterLinksToPersist.map(item => saveSocialLinkToDb(item)));
+      }
+    } catch (err) {
+      console.warn('Firestore starter social sync warning:', err);
+    }
+  };
+
+  const handleSaveSocial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawUrl = (socialForm.url || '').trim();
+    if (!rawUrl) {
+      return showToast('সোশ্যাল মিডিয়া লিংক (URL) প্রদান করুন', 'error');
+    }
+
+    const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    if (!/^https?:\/\/.+\..+/i.test(normalizedUrl) || normalizedUrl.length > 500) {
+      return showToast('সঠিক ওয়েব লিংক (https://...) প্রদান করুন', 'error');
+    }
+
+    const platform = (socialForm.platform || 'Facebook') as SocialPlatform;
+    const defaultLabel = SOCIAL_PLATFORM_META[platform]?.defaultLabel || 'সোশ্যাল লিংক';
+    const finalLabel = (socialForm.label || '').trim().slice(0, 100) || defaultLabel;
+
+    const socialId = editingSocialId || `social-${Date.now()}`;
+    const newSocialObj: SocialLink = {
+      id: socialId,
+      platform,
+      label: finalLabel,
+      url: normalizedUrl,
+      isActive: socialForm.isActive ?? true
+    };
+
+    const otherLinks = socialLinks.filter(item => item.id !== socialId);
+    if (setSocialLinks) {
+      setSocialLinks(prev => {
+        const exists = prev.some(item => item.id === socialId);
+        if (exists) return prev.map(item => item.id === socialId ? newSocialObj : item);
+        return [...prev, newSocialObj];
+      });
+    }
+
+    try {
+      await syncUnsavedStarterSocials(otherLinks);
+      await saveSocialLinkToDb(newSocialObj);
+    } catch (err) {
+      console.warn('Firestore social link sync error:', err);
+    }
+
+    setEditingSocialId(null);
+    setSocialForm({
+      platform: 'Facebook',
+      label: SOCIAL_PLATFORM_META.Facebook.defaultLabel,
+      url: '',
+      isActive: true
+    });
+    showToast(editingSocialId ? 'সোশ্যাল মিডিয়া লিংক আপডেট হয়েছে' : 'নতুন সোশ্যাল মিডিয়া লিংক যুক্ত হয়েছে');
+  };
+
+  const handleToggleSocialActive = async (item: SocialLink) => {
+    const updatedItem: SocialLink = {
+      ...item,
+      isActive: item.isActive === false ? true : false
+    };
+
+    const otherLinks = socialLinks.filter(s => s.id !== item.id);
+    if (setSocialLinks) {
+      setSocialLinks(prev => prev.map(s => s.id === item.id ? updatedItem : s));
+    }
+
+    try {
+      await syncUnsavedStarterSocials(otherLinks);
+      await saveSocialLinkToDb(updatedItem);
+    } catch (err) {
+      console.warn('Firestore social toggle error:', err);
+    }
+
+    showToast(updatedItem.isActive ? 'ফুটারে প্রদর্শন চালু করা হয়েছে' : 'ফুটার থেকে লুকানো হয়েছে');
+  };
+
+  const handleDeleteSocial = async (id: string) => {
+    if (window.confirm('এই সোশ্যাল মিডিয়া লিংকটি মুছে ফেলতে চান?')) {
+      const remainingLinks = socialLinks.filter(item => item.id !== id);
+      if (setSocialLinks) {
+        setSocialLinks(remainingLinks);
+      }
+      try {
+        await syncUnsavedStarterSocials(remainingLinks);
+        await deleteSocialLinkFromDb(id);
+      } catch (err) {
+        console.warn('Firestore social delete error:', err);
+      }
+      if (editingSocialId === id) {
+        setEditingSocialId(null);
+        setSocialForm({
+          platform: 'Facebook',
+          label: SOCIAL_PLATFORM_META.Facebook.defaultLabel,
+          url: '',
+          isActive: true
+        });
+      }
+      showToast('সোশ্যাল মিডিয়া লিংক মুছে ফেলা হয়েছে', 'error');
+    }
+  };
+
+  const handleRestoreDefaultSocials = async () => {
+    if (setSocialLinks) {
+      setSocialLinks(INITIAL_SOCIAL_LINKS);
+    }
+    try {
+      await Promise.all(INITIAL_SOCIAL_LINKS.map(link => saveSocialLinkToDb(link)));
+    } catch (err) {
+      console.warn('Firestore default socials restore error:', err);
+    }
+    showToast('ডিফল্ট সোশ্যাল মিডিয়া লিংকসমূহ লোড করা হয়েছে');
+  };
+
   // PROFILE SAVE (Multi-Candidate White-Label Setup)
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -646,6 +788,18 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         >
           <Newspaper className="w-4 h-4" />
           <span>প্রচারণা সংবাদ ({news.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('social')}
+          className={`flex items-center gap-2 px-5 py-3.5 rounded-2xl font-bold text-sm transition-all whitespace-nowrap ${
+            activeTab === 'social' 
+              ? 'bg-emerald-700 text-white shadow-md' 
+              : 'bg-white text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Share2 className="w-4 h-4" />
+          <span>সোশ্যাল মিডিয়া ({socialLinks.length})</span>
         </button>
       </div>
 
@@ -1737,6 +1891,254 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
+        </div>
+      )}
+
+      {/* TAB 7: SOCIAL MEDIA LINKS MANAGER */}
+      {activeTab === 'social' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-5">
+            <form onSubmit={handleSaveSocial} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b pb-3">
+                <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
+                  <Share2 className="w-5 h-5 text-emerald-700" />
+                  <span>{editingSocialId ? 'সোশ্যাল মিডিয়া সম্পাদনা' : 'নতুন সোশ্যাল মিডিয়া যুক্ত করুন'}</span>
+                </h3>
+                {editingSocialId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSocialId(null);
+                      setSocialForm({
+                        platform: 'Facebook',
+                        label: SOCIAL_PLATFORM_META.Facebook.defaultLabel,
+                        url: '',
+                        isActive: true
+                      });
+                    }}
+                    className="text-xs font-bold text-red-600 hover:underline"
+                  >
+                    বাতিল
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">প্ল্যাটফর্ম নির্বাচন করুন</label>
+                <select
+                  value={socialForm.platform || 'Facebook'}
+                  onChange={(e) => {
+                    const nextPlatform = e.target.value as SocialPlatform;
+                    const prevDefault = SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.defaultLabel;
+                    const nextDefault = SOCIAL_PLATFORM_META[nextPlatform]?.defaultLabel || '';
+                    const shouldAutoLabel = !socialForm.label || socialForm.label === prevDefault;
+                    setSocialForm({
+                      ...socialForm,
+                      platform: nextPlatform,
+                      label: shouldAutoLabel ? nextDefault : socialForm.label
+                    });
+                  }}
+                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:border-emerald-600"
+                >
+                  {(Object.keys(SOCIAL_PLATFORM_META) as SocialPlatform[]).map((platformKey) => (
+                    <option key={platformKey} value={platformKey}>
+                      {SOCIAL_PLATFORM_META[platformKey].nameBn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">প্রদর্শিত নাম / লেবেল (Label)</label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={socialForm.label || ''}
+                  onChange={(e) => setSocialForm({ ...socialForm, label: e.target.value })}
+                  placeholder={SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.defaultLabel}
+                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">প্রোফাইল / পেজ লিংক (URL) *</label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={socialForm.url || ''}
+                  onChange={(e) => setSocialForm({ ...socialForm, url: e.target.value })}
+                  placeholder={SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.placeholderUrl}
+                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono font-semibold outline-none focus:border-emerald-600"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  সম্পূর্ণ লিংক দিন (যেমন: https://facebook.com/...)। http/https না দিলে স্বয়ংক্রিয়ভাবে https:// যুক্ত হবে।
+                </p>
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={socialForm.isActive !== false}
+                  onChange={(e) => setSocialForm({ ...socialForm, isActive: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span className="text-xs font-bold text-slate-700">পোর্টালের ফুটারে প্রদর্শন করুন (সক্রিয়)</span>
+              </label>
+
+              <button
+                type="submit"
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm"
+              >
+                <Save className="w-4 h-4" />
+                <span>{editingSocialId ? 'লিংক আপডেট করুন' : 'ফুটারে সংযুক্ত করুন'}</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-7 space-y-5">
+            {/* Live Footer Preview */}
+            <div className="bg-slate-900 text-white p-5 rounded-3xl border border-slate-800 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black uppercase tracking-widest text-emerald-400">
+                  ফুটার লাইভ প্রিভিউ (সক্রিয় লিংকসমূহ)
+                </span>
+                <span className="text-[11px] text-slate-400 font-semibold">
+                  {socialLinks.filter(l => l.isActive !== false && l.url).length}টি সক্রিয়
+                </span>
+              </div>
+              {socialLinks.filter(l => l.isActive !== false && l.url).length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {socialLinks
+                    .filter(l => l.isActive !== false && l.url)
+                    .map((link) => {
+                      const meta = SOCIAL_PLATFORM_META[link.platform] || SOCIAL_PLATFORM_META.Website;
+                      return (
+                        <a
+                          key={link.id}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition-all ${meta.footerHoverClass}`}
+                        >
+                          <SocialPlatformIcon platform={link.platform} className="w-4 h-4 shrink-0" />
+                          <span>{link.label || meta.defaultLabel}</span>
+                        </a>
+                      );
+                    })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400">
+                  বর্তমানে কোনো সক্রিয় সোশ্যাল লিংক নেই। ফুটারে দেখাতে বাম পাশের ফর্ম থেকে লিংক যোগ বা সক্রিয় করুন।
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-slate-900 text-lg">
+                সংরক্ষিত সোশ্যাল মিডিয়া তালিকা ({socialLinks.length})
+              </h3>
+              {socialLinks.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleRestoreDefaultSocials}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-xl border border-emerald-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> ডিফল্ট লিংক লোড করুন
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              {socialLinks.map((item) => {
+                const meta = SOCIAL_PLATFORM_META[item.platform] || SOCIAL_PLATFORM_META.Website;
+                const isVisible = item.isActive !== false;
+                return (
+                  <div
+                    key={item.id}
+                    className={`bg-white p-4 rounded-2xl border shadow-sm flex items-center justify-between gap-4 transition-opacity ${
+                      isVisible ? 'border-slate-200' : 'border-slate-200 bg-slate-50/70 opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${meta.badgeClass}`}>
+                        <SocialPlatformIcon platform={item.platform} className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-black text-slate-900 text-sm truncate">
+                            {item.label || meta.defaultLabel}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            {item.platform}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              isVisible
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {isVisible ? 'ফুটারে দৃশ্যমান' : 'লুকানো'}
+                          </span>
+                        </div>
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-mono text-emerald-700 hover:underline inline-flex items-center gap-1 truncate max-w-full mt-0.5"
+                        >
+                          <span className="truncate">{item.url}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSocialActive(item)}
+                        title={isVisible ? 'ফুটার থেকে লুকান' : 'ফুটারে প্রদর্শন করুন'}
+                        className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                      >
+                        {isVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSocialId(item.id);
+                          setSocialForm({
+                            platform: item.platform,
+                            label: item.label,
+                            url: item.url,
+                            isActive: item.isActive !== false
+                          });
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        title="সম্পাদনা করুন"
+                        className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                      >
+                        <Edit className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSocial(item.id)}
+                        title="মুছে ফেলুন"
+                        className="p-2 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {socialLinks.length === 0 && (
+                <div className="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-500">
+                  কোনো সোশ্যাল মিডিয়া লিংক যুক্ত করা নেই।
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

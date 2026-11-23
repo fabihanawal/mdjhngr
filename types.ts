@@ -107,3 +107,22 @@ export interface EmergencyContact {
   availableHours: string;
   location?: string;
 }
+
+export type SocialPlatform =
+  | 'Facebook'
+  | 'YouTube'
+  | 'WhatsApp'
+  | 'Instagram'
+  | 'TikTok'
+  | 'X'
+  | 'LinkedIn'
+  | 'Telegram'
+  | 'Website';
+
+export interface SocialLink {
+  id: string;
+  platform: SocialPlatform;
+  label: string;
+  url: string;
+  isActive?: boolean;
+}

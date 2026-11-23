@@ -7,7 +7,8 @@ import {
   ServiceContent,
   NewsItem,
   EmergencyContact,
-  CitizenReport
+  CitizenReport,
+  SocialLink
 } from './types';
 
 export const CATEGORY_MAP: Record<ReportCategory, string> = {
@@ -422,5 +423,36 @@ export const INITIAL_REPORTS: CitizenReport[] = [
     status: 'Resolved',
     createdAt: '2024-10-20',
     adminNotes: 'মুহাম্মদ জাহাঙ্গীর আলমের উদ্যোগে সাময়িকভাবে সৌর বাতি ও এলইডি বাল্ব লাগিয়ে রাস্তা আলোকিত করা হয়েছে।'
+  }
+];
+
+export const INITIAL_SOCIAL_LINKS: SocialLink[] = [
+  {
+    id: 'soc-fb',
+    platform: 'Facebook',
+    label: 'অফিসিয়াল ফেসবুক পেজ',
+    url: 'https://facebook.com',
+    isActive: true
+  },
+  {
+    id: 'soc-yt',
+    platform: 'YouTube',
+    label: 'নির্বাচনী ইউটিউব চ্যানেল',
+    url: 'https://youtube.com',
+    isActive: true
+  },
+  {
+    id: 'soc-wa',
+    platform: 'WhatsApp',
+    label: 'হোয়াটসঅ্যাপ সাপোর্ট',
+    url: 'https://wa.me/8801711000000',
+    isActive: true
+  },
+  {
+    id: 'soc-tg',
+    platform: 'Telegram',
+    label: 'টেলিগ্রাম আপডেট',
+    url: 'https://t.me',
+    isActive: true
   }
 ];

@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { Slide, CandidateProfile, NewsItem, ServiceContent, ServiceCategory, EmergencyContact } from '../types';
 import { SERVICE_CAT_MAP } from '../constants';
+import WhatsAppShareButton from './WhatsAppShareButton';
 
 interface LandingPageProps {
   slides: Slide[];
@@ -82,6 +83,9 @@ const LandingPage: React.FC<LandingPageProps> = ({
   const [failedSlideImages, setFailedSlideImages] = useState<Record<string, boolean>>({});
 
   const safeSlideIndex = slides.length > 0 ? currentSlide % slides.length : 0;
+
+  const portalUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const campaignShareText = `${mpData.name} (${mpData.designation}, ${mpData.union})\n"${mpData.slogan}"${mpData.sloganSecondary ? `\n${mpData.sloganSecondary}` : ''}\n\nনাগরিক সেবা, শিক্ষা-স্বাস্থ্য সহায়তা, নির্বাচনী ইশতেহার ও এলাকার সমস্যা জানাতে ভিজিট করুন:\n${portalUrl}`;
 
   // Auto-advance slides smoothly
   useEffect(() => {
@@ -286,6 +290,12 @@ const LandingPage: React.FC<LandingPageProps> = ({
                         >
                           নাগরিক সেবা ও তথ্য <ChevronRight className="ml-1 w-4 h-4 shrink-0" />
                         </a>
+
+                        <WhatsAppShareButton
+                          message={campaignShareText}
+                          label="WhatsApp-এ শেয়ার"
+                          variant="hero"
+                        />
                       </div>
                     </div>
 
@@ -833,6 +843,18 @@ const LandingPage: React.FC<LandingPageProps> = ({
                 </button>
               </form>
             )}
+
+            <div className="mt-5 pt-5 border-t border-slate-100">
+              <p className="text-xs text-slate-500 font-semibold mb-3">
+                {mpData.union}-এর বাসিন্দা, বন্ধু ও আত্মীয়স্বজনদের সাথে পোর্টালটি শেয়ার করুন:
+              </p>
+              <WhatsAppShareButton
+                message={campaignShareText}
+                label="WhatsApp-এ ক্যাম্পেইন শেয়ার করুন"
+                variant="outline"
+                className="w-full"
+              />
+            </div>
           </div>
         </div>
       </section>
