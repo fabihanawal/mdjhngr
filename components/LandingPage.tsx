@@ -78,6 +78,10 @@ const LandingPage: React.FC<LandingPageProps> = ({
   const [citizenPledgeName, setCitizenPledgeName] = useState('');
   const [pledgeVillage, setPledgeVillage] = useState('');
   const [pledgeSubmitted, setPledgeSubmitted] = useState(false);
+  const [slideOrientations, setSlideOrientations] = useState<Record<string, 'landscape' | 'portrait'>>({});
+  const [failedSlideImages, setFailedSlideImages] = useState<Record<string, boolean>>({});
+
+  const safeSlideIndex = slides.length > 0 ? currentSlide % slides.length : 0;
 
   // Auto-advance slides smoothly
   useEffect(() => {
@@ -126,122 +130,187 @@ const LandingPage: React.FC<LandingPageProps> = ({
       
       {/* 1. HERO SLIDESHOW SECTION */}
       <section 
-        className="relative min-h-[580px] sm:min-h-[580px] lg:min-h-[640px] lg:h-[680px] w-full overflow-hidden bg-emerald-950 select-none pb-10 sm:pb-0 flex items-center"
+        className="relative w-full overflow-hidden bg-emerald-950 select-none py-6 sm:py-10 lg:py-14"
         onMouseEnter={() => setIsPaused(true)}
         onMouseLeave={() => setIsPaused(false)}
       >
-        {slides.map((slide, index) => {
-          const isActive = index === currentSlide;
-          return (
-            <div
-              key={slide.id}
-              className={`absolute inset-0 transition-all duration-1000 ease-in-out flex items-center ${
-                isActive ? 'opacity-100 scale-100 z-10 pointer-events-auto' : 'opacity-0 scale-105 pointer-events-none z-0'
-              }`}
-            >
-              {/* Background gradient with subtle overlay */}
-              <div className="absolute inset-0 bg-gradient-to-b from-emerald-950/95 via-emerald-950/90 to-emerald-900/90 lg:bg-gradient-to-r lg:from-emerald-950 lg:via-emerald-950/95 lg:to-emerald-900/60">
-                <img
-                  src={slide.imageUrl}
-                  alt={slide.title}
-                  className="w-full h-full object-cover mix-blend-overlay opacity-25 transition-transform duration-[6000ms] ease-out"
-                  style={{ transform: isActive ? 'scale(1.08)' : 'scale(1.0)' }}
-                />
-              </div>
+        {/* Subtle Atmospheric Section Backdrop */}
+        {slides[safeSlideIndex] && !failedSlideImages[slides[safeSlideIndex].id] && (
+          <div className="absolute inset-0 pointer-events-none">
+            <img
+              src={slides[safeSlideIndex].imageUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover opacity-15 blur-xl scale-110 transition-all duration-1000"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-emerald-950/90 via-emerald-950/85 to-emerald-950/95 lg:bg-gradient-to-r lg:from-emerald-950 lg:via-emerald-950/90 lg:to-emerald-900/75" />
+          </div>
+        )}
 
-              {/* Slide Content */}
-              <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full py-4 sm:py-6 lg:py-0">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-12 items-center w-full">
-                  
-                  {/* Candidate Poster Display - Prominent and fully framed on mobile & desktop */}
-                  <div className="lg:col-span-5 order-1 lg:order-2 flex justify-center">
-                    <div className="relative group max-w-[200px] xs:max-w-[230px] sm:max-w-[280px] lg:max-w-[360px] rounded-2xl sm:rounded-3xl overflow-hidden border-2 sm:border-4 border-emerald-400/40 shadow-2xl bg-emerald-900/80 backdrop-blur-sm">
-                      <img
-                        src={slide.imageUrl}
-                        alt={`${mpData.name} - ${mpData.designation}`}
-                        className="w-full max-h-[190px] xs:max-h-[220px] sm:max-h-[290px] lg:max-h-[420px] object-contain sm:object-cover mx-auto transition-transform duration-500 group-hover:scale-105"
-                      />
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-emerald-950 via-emerald-950/90 to-transparent p-2 sm:p-4 text-center">
-                        <p className="text-white font-black text-xs sm:text-base lg:text-lg leading-tight">{mpData.name}</p>
-                        <p className="text-emerald-300 text-[9px] sm:text-xs font-semibold mt-0.5">{mpData.designation} | {mpData.union}</p>
+        <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          {/* Stacked Grid Slides: Active slide dictates natural container height so nothing clips */}
+          <div className="grid grid-cols-1">
+            {slides.map((slide, index) => {
+              const isActive = index === safeSlideIndex;
+              const isLandscape = slideOrientations[slide.id] === 'landscape';
+              const hasError = failedSlideImages[slide.id];
+
+              return (
+                <div
+                  key={slide.id}
+                  aria-hidden={!isActive}
+                  className={`col-start-1 row-start-1 transition-all duration-700 ease-in-out flex items-center ${
+                    isActive
+                      ? 'opacity-100 translate-y-0 z-10 pointer-events-auto'
+                      : 'opacity-0 translate-y-1 z-0 pointer-events-none'
+                  }`}
+                >
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 items-center w-full">
+                    
+                    {/* Large Expansive Slideshow Photo Area */}
+                    <div className="lg:col-span-7 order-1 lg:order-2 w-full">
+                      <div className="relative group w-full h-[250px] sm:h-[360px] md:h-[430px] lg:h-[470px] xl:h-[510px] rounded-2xl sm:rounded-3xl overflow-hidden border-2 border-emerald-400/35 shadow-2xl bg-emerald-900/70">
+                        {!hasError ? (
+                          <>
+                            {/* Ambient matching blurred backdrop for square/portrait posters */}
+                            {!isLandscape && (
+                              <img
+                                src={slide.imageUrl}
+                                alt=""
+                                aria-hidden="true"
+                                referrerPolicy="no-referrer"
+                                className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60"
+                              />
+                            )}
+
+                            {/* Main Crisp Slide Image */}
+                            <img
+                              src={slide.imageUrl}
+                              alt={slide.title || `${mpData.name} - ${mpData.designation}`}
+                              referrerPolicy="no-referrer"
+                              onLoad={(e) => {
+                                const { naturalWidth, naturalHeight } = e.currentTarget;
+                                const detected = naturalWidth > naturalHeight * 1.15 ? 'landscape' : 'portrait';
+                                setSlideOrientations(prev => prev[slide.id] === detected ? prev : { ...prev, [slide.id]: detected });
+                              }}
+                              onError={() => {
+                                setFailedSlideImages(prev => ({ ...prev, [slide.id]: true }));
+                              }}
+                              className={`relative z-10 w-full h-full transition-transform duration-700 ${
+                                isLandscape
+                                  ? 'object-cover object-center group-hover:scale-[1.03]'
+                                  : 'object-contain p-1 sm:p-2 group-hover:scale-[1.02]'
+                              }`}
+                            />
+                          </>
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-emerald-900 to-emerald-950 text-emerald-100">
+                            <Award className="w-12 h-12 text-emerald-400 mb-3" />
+                            <p className="font-black text-lg sm:text-2xl text-white">{mpData.name}</p>
+                            <p className="text-xs sm:text-sm text-emerald-300 mt-1">{mpData.designation} · {mpData.union}</p>
+                          </div>
+                        )}
+
+                        {/* Subtle Edge Scrim & Compact Bottom Caption */}
+                        <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-emerald-950/90 via-emerald-950/45 to-transparent px-4 py-2.5 sm:px-6 sm:py-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                          <div className="text-left">
+                            <p className="text-white font-bold text-xs sm:text-sm leading-tight">
+                              {mpData.name} <span className="text-emerald-300 font-medium">· {mpData.designation}</span>
+                            </p>
+                          </div>
+                          {slide.badge && (
+                            <span className="text-[11px] sm:text-xs font-bold text-amber-300">
+                              {slide.badge}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Navigation Arrows on the Slideshow Frame */}
+                        {slides.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handlePrevSlide}
+                              className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-emerald-950/75 hover:bg-emerald-900 text-white flex items-center justify-center border border-emerald-400/35 backdrop-blur-md transition-all shadow-lg"
+                              aria-label="Previous slide"
+                            >
+                              <ChevronLeft className="w-5 h-5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleNextSlide}
+                              className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-emerald-950/75 hover:bg-emerald-900 text-white flex items-center justify-center border border-emerald-400/35 backdrop-blur-md transition-all shadow-lg"
+                              aria-label="Next slide"
+                            >
+                              <ChevronRight className="w-5 h-5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
-                  </div>
 
-                  {/* Text Column */}
-                  <div className="lg:col-span-7 order-2 lg:order-1 space-y-2.5 sm:space-y-4 text-white text-center lg:text-left animate-in slide-in-from-left-6 duration-700">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-800/80 border border-emerald-400/40 backdrop-blur-md text-emerald-300 text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md">
-                      <Star className="w-3 h-3 text-amber-400 fill-amber-400" />
-                      <span>{slide.badge || `${mpData.union} নির্বাচন`}</span>
-                    </div>
+                    {/* Text & CTA Column */}
+                    <div className="lg:col-span-5 order-2 lg:order-1 space-y-3 sm:space-y-4 text-white text-center lg:text-left">
+                      <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 text-xs sm:text-sm font-bold text-emerald-300">
+                        <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
+                        <span>{slide.badge || `${mpData.union} নির্বাচন`}</span>
+                        {slide.subtitle && (
+                          <>
+                            <span aria-hidden="true" className="text-emerald-500">·</span>
+                            <span className="text-emerald-200">{slide.subtitle}</span>
+                          </>
+                        )}
+                      </div>
 
-                    <div className="space-y-1 sm:space-y-2">
-                      {slide.subtitle && (
-                        <p className="text-emerald-300 font-bold text-xs sm:text-base lg:text-lg tracking-wide">
-                          {slide.subtitle}
-                        </p>
-                      )}
-                      <h1 className="text-xl sm:text-3xl lg:text-5xl font-black leading-snug sm:leading-tight tracking-tight drop-shadow-md">
+                      <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black leading-snug sm:leading-tight tracking-tight drop-shadow-md">
                         {slide.title}
                       </h1>
+
+                      <p className="text-sm sm:text-base text-emerald-100/90 max-w-2xl mx-auto lg:mx-0 leading-relaxed font-normal">
+                        {slide.description}
+                      </p>
+
+                      <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-2">
+                        <Link 
+                          to="/report" 
+                          className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-black px-5 sm:px-7 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl flex items-center shadow-xl shadow-emerald-500/30 transition-all hover:-translate-y-0.5 active:scale-95 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                        >
+                          <PlusCircle className="mr-2 w-4 h-4 text-emerald-950 shrink-0" />
+                          সমস্যা বা উন্নয়ন প্রস্তাব জানান
+                        </Link>
+                        
+                        <a 
+                          href="#services" 
+                          className="bg-white/10 hover:bg-white/20 text-white border border-white/25 backdrop-blur-md font-bold px-5 sm:px-6 py-3 sm:py-3.5 rounded-xl sm:rounded-2xl transition-all shadow-lg flex items-center text-xs sm:text-sm whitespace-nowrap shrink-0"
+                        >
+                          নাগরিক সেবা ও তথ্য <ChevronRight className="ml-1 w-4 h-4 shrink-0" />
+                        </a>
+                      </div>
                     </div>
 
-                    <p className="text-xs sm:text-sm lg:text-base text-emerald-100/90 max-w-2xl mx-auto lg:mx-0 leading-relaxed font-normal line-clamp-2 sm:line-clamp-none">
-                      {slide.description}
-                    </p>
-
-                    <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 sm:gap-3 pt-1 sm:pt-3">
-                      <Link 
-                        to="/report" 
-                        className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-black px-5 sm:px-7 py-2.5 sm:py-3.5 rounded-xl sm:rounded-2xl flex items-center shadow-xl shadow-emerald-500/30 transition-all hover:-translate-y-0.5 active:scale-95 text-xs sm:text-sm"
-                      >
-                        <PlusCircle className="mr-1.5 w-4 h-4 text-emerald-950" />
-                        সমস্যা বা উন্নয়ন প্রস্তাব জানান
-                      </Link>
-                      
-                      <a 
-                        href="#services" 
-                        className="bg-white/10 hover:bg-white/20 text-white border border-white/20 backdrop-blur-md font-bold px-4 sm:px-6 py-2.5 sm:py-3.5 rounded-xl sm:rounded-2xl transition-all shadow-lg flex items-center text-xs sm:text-sm"
-                      >
-                        নাগরিক সেবা ও তথ্য <ChevronRight className="ml-1 w-4 h-4" />
-                      </a>
-                    </div>
                   </div>
-
                 </div>
-              </div>
+              );
+            })}
+          </div>
+
+          {/* Slide Indicators / Dots in Normal Flow */}
+          {slides.length > 1 && (
+            <div className="mt-6 sm:mt-8 flex items-center justify-center gap-2.5 z-30">
+              {slides.map((_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => setCurrentSlide(index)}
+                  className={`h-2.5 rounded-full transition-all duration-300 ${
+                    index === safeSlideIndex ? 'bg-emerald-400 w-8' : 'bg-white/30 hover:bg-white/60 w-2.5'
+                  }`}
+                  aria-label={`Go to slide ${index + 1}`}
+                />
+              ))}
             </div>
-          );
-        })}
-
-        {/* Navigation Arrows */}
-        <button
-          onClick={handlePrevSlide}
-          className="absolute left-3 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-emerald-900/70 hover:bg-emerald-800 text-white flex items-center justify-center border border-emerald-700/50 backdrop-blur-md transition-all shadow-lg hidden sm:flex"
-          aria-label="Previous slide"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </button>
-        <button
-          onClick={handleNextSlide}
-          className="absolute right-3 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-emerald-900/70 hover:bg-emerald-800 text-white flex items-center justify-center border border-emerald-700/50 backdrop-blur-md transition-all shadow-lg hidden sm:flex"
-          aria-label="Next slide"
-        >
-          <ChevronRight className="w-5 h-5" />
-        </button>
-
-        {/* Slide Indicators / Dots */}
-        <div className="absolute bottom-2.5 sm:bottom-4 left-1/2 -translate-x-1/2 flex space-x-2 z-30">
-          {slides.map((_, index) => (
-            <button
-              key={index}
-              onClick={() => setCurrentSlide(index)}
-              className={`h-2 rounded-full transition-all duration-300 ${
-                index === currentSlide ? 'bg-emerald-400 w-7' : 'bg-white/30 hover:bg-white/60 w-2'
-              }`}
-              aria-label={`Go to slide ${index + 1}`}
-            />
-          ))}
+          )}
         </div>
       </section>
 

@@ -313,42 +313,42 @@ const Navbar: React.FC<{
   return (
     <nav className="bg-white/95 backdrop-blur-xl border-b border-emerald-100 sticky top-0 z-50 shadow-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between h-20 items-center">
+        <div className="flex justify-between h-16 sm:h-20 items-center gap-4">
           
           {/* Logo & Candidate Identity */}
-          <Link to="/" className="flex items-center space-x-3 group">
-            <div className="relative w-12 h-12 rounded-2xl overflow-hidden border-2 border-emerald-600 shadow-md group-hover:scale-105 transition-transform bg-emerald-900">
+          <Link to="/" className="flex items-center space-x-3 group min-w-0">
+            <div className="relative w-10 h-10 sm:w-12 sm:h-12 rounded-2xl overflow-hidden border-2 border-emerald-600 shadow-md group-hover:scale-105 transition-transform bg-emerald-900 shrink-0">
               <img 
                 src={candidateImage || '/assets/aistudio/FB_IMG_1793299488752_13af9b31.jpg'} 
                 alt={candidateName} 
                 className="w-full h-full object-cover"
               />
             </div>
-            <div className="flex flex-col">
-              <span className="text-lg sm:text-xl font-black text-slate-900 leading-tight group-hover:text-emerald-700 transition-colors">
+            <div className="flex flex-col min-w-0">
+              <span className="text-base sm:text-lg lg:text-xl font-black text-slate-900 leading-tight group-hover:text-emerald-700 transition-colors truncate">
                 {candidateName}
               </span>
-              <span className="text-[11px] text-emerald-700 font-bold tracking-wider">
+              <span className="text-[10px] sm:text-[11px] text-emerald-700 font-bold tracking-wide truncate">
                 চেয়ারম্যান পদপ্রার্থী • {union}
               </span>
             </div>
           </Link>
 
           {/* Desktop Navigation Links */}
-          <div className="hidden md:flex items-center space-x-6">
+          <div className="hidden lg:flex items-center gap-2 xl:gap-4 shrink-0">
             {navLinks.map((link) => {
               const isActive = location.pathname === link.path;
               return (
                 <Link
                   key={link.path}
                   to={link.path}
-                  className={`flex items-center space-x-2 font-bold text-sm px-4 py-2.5 rounded-xl transition-all ${
+                  className={`flex items-center space-x-1.5 font-bold text-sm px-3.5 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${
                     isActive 
                       ? 'bg-emerald-50 text-emerald-700 shadow-sm font-black' 
                       : 'text-slate-600 hover:text-emerald-600 hover:bg-slate-50'
                   }`}
                 >
-                  <link.icon className="w-4 h-4" />
+                  <link.icon className="w-4 h-4 shrink-0" />
                   <span>{link.name}</span>
                 </Link>
               );
@@ -357,16 +357,16 @@ const Navbar: React.FC<{
             {isAdmin && (
               <button 
                 onClick={onLogout}
-                className="flex items-center space-x-1.5 text-red-600 hover:text-white hover:bg-red-600 font-bold px-4 py-2.5 rounded-xl transition-all text-xs border border-red-200 hover:border-red-600"
+                className="flex items-center space-x-1.5 text-red-600 hover:text-white hover:bg-red-600 font-bold px-3.5 py-2 rounded-xl transition-all text-xs border border-red-200 hover:border-red-600 whitespace-nowrap shrink-0"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-4 h-4 shrink-0" />
                 <span>লগআউট</span>
               </button>
             )}
           </div>
 
-          {/* Mobile Menu Button */}
-          <div className="md:hidden flex items-center">
+          {/* Mobile / Tablet Menu Button */}
+          <div className="lg:hidden flex items-center shrink-0">
             <button 
               onClick={() => setIsOpen(!isOpen)} 
               className="p-2.5 rounded-xl text-slate-700 hover:bg-slate-100"
@@ -380,7 +380,7 @@ const Navbar: React.FC<{
 
       {/* Mobile Drawer Menu */}
       {isOpen && (
-        <div className="md:hidden bg-white border-b border-emerald-100 py-4 px-4 space-y-2 animate-in slide-in-from-top-3 shadow-xl">
+        <div className="lg:hidden bg-white border-b border-emerald-100 py-4 px-4 space-y-2 animate-in slide-in-from-top-3 shadow-xl">
           {navLinks.map((link) => (
             <Link
               key={link.path}

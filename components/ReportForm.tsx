@@ -18,6 +18,7 @@ import {
   FileCheck
 } from 'lucide-react';
 import { CitizenReport, ReportCategory, CandidateProfile } from '../types';
+import { CATEGORY_MAP, WARDS_LIST } from '../constants';
 import { addReportToDb } from '../services/firebase';
 
 interface ReportFormProps {
