@@ -181,7 +181,11 @@ const App: React.FC = () => {
   }, [reports]);
 
   useEffect(() => {
-    localStorage.setItem('badalgachhi_slides', JSON.stringify(slides));
+    try {
+      localStorage.setItem('badalgachhi_slides', JSON.stringify(slides));
+    } catch (err) {
+      console.warn('Local slide cache quota exceeded:', err);
+    }
   }, [slides]);
 
   useEffect(() => {

@@ -42,7 +42,9 @@ import {
   BookOpen,
   Info,
   Share2,
-  EyeOff
+  EyeOff,
+  Upload,
+  Link2
 } from 'lucide-react';
 import { 
   CitizenReport, 
@@ -56,7 +58,7 @@ import {
   SocialLink,
   SocialPlatform
 } from '../types';
-import { CATEGORY_MAP, STATUS_MAP, STATUS_COLORS, SERVICE_CAT_MAP, WARDS_LIST, INITIAL_CANDIDATE_DATA, INITIAL_SOCIAL_LINKS } from '../constants';
+import { CATEGORY_MAP, STATUS_MAP, STATUS_COLORS, SERVICE_CAT_MAP, WARDS_LIST, INITIAL_CANDIDATE_DATA, INITIAL_SLIDES, INITIAL_SOCIAL_LINKS } from '../constants';
 import { summarizeReport, getActionPlan } from '../services/geminiService';
 import { 
   saveSlideToDb, 
@@ -140,6 +142,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Slide Editor State
   const [editingSlideId, setEditingSlideId] = useState<string | null>(null);
+  const [slideImageMode, setSlideImageMode] = useState<'url' | 'upload'>('url');
+  const [isProcessingSlideImage, setIsProcessingSlideImage] = useState(false);
+  const [slideUploadFileName, setSlideUploadFileName] = useState<string>('');
   const [slideForm, setSlideForm] = useState<Partial<Slide>>({
     title: '',
     subtitle: '',
@@ -307,35 +312,111 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // SLIDES CRUD
-  const handleSaveSlide = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!slideForm.title || !slideForm.imageUrl) {
-      return showToast('স্লাইডের শিরোনাম ও ছবির লিংক দিন', 'error');
-    }
+  const compressSlideImageFile = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/')) {
+        reject(new Error('শুধুমাত্র ছবি ফাইল (JPG, PNG, WebP) নির্বাচন করুন'));
+        return;
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        reject(new Error('ছবির সাইজ ১৫ মেগাবাইটের কম হতে হবে'));
+        return;
+      }
 
-    const slideId = editingSlideId || `s-${Date.now()}`;
-    const newSlideObj: Slide = {
-      id: slideId,
-      title: slideForm.title.trim(),
-      subtitle: slideForm.subtitle?.trim(),
-      description: slideForm.description?.trim() || '',
-      imageUrl: slideForm.imageUrl.trim(),
-      badge: slideForm.badge?.trim() || 'উন্নয়নের অঙ্গীকার'
-    };
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('ছবি পড়া যায়নি, আবার চেষ্টা করুন'));
+      reader.onload = () => {
+        const rawDataUrl = reader.result as string;
+        if (!rawDataUrl) {
+          reject(new Error('ছবি পড়া যায়নি'));
+          return;
+        }
 
-    setSlides(prev => {
-      const exists = prev.some(s => s.id === slideId);
-      if (exists) return prev.map(s => s.id === slideId ? newSlideObj : s);
-      return [...prev, newSlideObj];
+        // Keep small already-optimized images directly (preserves PNG transparency / small GIFs)
+        if (rawDataUrl.length <= 220000) {
+          resolve(rawDataUrl);
+          return;
+        }
+
+        const img = new Image();
+        img.onerror = () => reject(new Error('ছবিটি প্রসেস করা সম্ভব হয়নি'));
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('ব্রাউজার ক্যানভাস সাপোর্ট করছে না'));
+            return;
+          }
+
+          const tryEncode = (maxWidth: number, maxHeight: number, quality: number): string => {
+            const ratio = Math.min(maxWidth / img.width, maxHeight / img.height, 1);
+            const targetWidth = Math.max(1, Math.round(img.width * ratio));
+            const targetHeight = Math.max(1, Math.round(img.height * ratio));
+            canvas.width = targetWidth;
+            canvas.height = targetHeight;
+            ctx.fillStyle = '#064e3b';
+            ctx.fillRect(0, 0, targetWidth, targetHeight);
+            ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+            return canvas.toDataURL('image/jpeg', quality);
+          };
+
+          const attempts: Array<[number, number, number]> = [
+            [1440, 1080, 0.84],
+            [1440, 1080, 0.72],
+            [1280, 960, 0.62],
+            [1080, 810, 0.52],
+            [900, 675, 0.45]
+          ];
+
+          for (const [w, h, q] of attempts) {
+            const candidate = tryEncode(w, h, q);
+            if (candidate.length <= 420000) {
+              resolve(candidate);
+              return;
+            }
+          }
+
+          reject(new Error('ছবিটি অত্যন্ত বড়; অনুগ্রহ করে তুলনামূলক ছোট সাইজের ছবি বেছে নিন'));
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
     });
+  };
 
+  const handleSlideImageFileSelect = async (file: File | undefined) => {
+    if (!file) return;
+    setIsProcessingSlideImage(true);
     try {
-      await saveSlideToDb(newSlideObj);
-    } catch (e) {
-      console.warn('Firestore slide sync error:', e);
+      const optimizedDataUrl = await compressSlideImageFile(file);
+      setSlideForm(prev => ({ ...prev, imageUrl: optimizedDataUrl }));
+      setSlideUploadFileName(file.name);
+      setSlideImageMode('upload');
+      showToast('ছবি সফলভাবে প্রস্তুত হয়েছে');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ছবি আপলোড করা যায়নি';
+      showToast(msg, 'error');
+    } finally {
+      setIsProcessingSlideImage(false);
     }
+  };
 
+  const syncUnsavedStarterSlides = async (otherSlides: Slide[]) => {
+    try {
+      const starterIds = new Set(INITIAL_SLIDES.map(s => s.id));
+      const starterSlidesToPersist = otherSlides.filter(s => starterIds.has(s.id));
+      if (starterSlidesToPersist.length > 0) {
+        await Promise.all(starterSlidesToPersist.map(item => saveSlideToDb(item)));
+      }
+    } catch (err) {
+      console.warn('Firestore starter slide sync warning:', err);
+    }
+  };
+
+  const resetSlideForm = () => {
     setEditingSlideId(null);
+    setSlideImageMode('url');
+    setSlideUploadFileName('');
     setSlideForm({
       title: '',
       subtitle: '',
@@ -343,7 +424,48 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       imageUrl: '/assets/aistudio/FB_IMG_1793299488752_13af9b31.jpg',
       badge: 'উন্নয়নের অঙ্গীকার'
     });
-    showToast(editingSlideId ? 'স্লাইড আপডেট হয়েছে' : 'নতুন স্লাইড যুক্ত হয়েছে');
+  };
+
+  const handleSaveSlide = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedImageUrl = (slideForm.imageUrl || '').trim();
+    if (!slideForm.title?.trim() || !cleanedImageUrl) {
+      return showToast('স্লাইডের শিরোনাম এবং ছবির লিংক বা ডিভাইস থেকে ছবি আপলোড করুন', 'error');
+    }
+
+    if (cleanedImageUrl.length > 500000) {
+      return showToast('ছবির ডেটা অত্যন্ত বড় (সর্বোচ্চ ৫০০ KB), অনুগ্রহ করে ছোট ছবি নির্বাচন করুন', 'error');
+    }
+
+    const slideId = editingSlideId || `s-${Date.now()}`;
+    const newSlideObj: Slide = {
+      id: slideId,
+      title: slideForm.title.trim().slice(0, 200),
+      subtitle: slideForm.subtitle?.trim() || '',
+      description: slideForm.description?.trim().slice(0, 1000) || '',
+      imageUrl: cleanedImageUrl,
+      badge: slideForm.badge?.trim().slice(0, 100) || 'উন্নয়নের অঙ্গীকার',
+      ...(slideForm.ctaText ? { ctaText: slideForm.ctaText.trim() } : {}),
+      ...(slideForm.ctaLink ? { ctaLink: slideForm.ctaLink.trim() } : {})
+    };
+
+    const otherSlides = slides.filter(s => s.id !== slideId);
+    setSlides(prev => {
+      const exists = prev.some(s => s.id === slideId);
+      if (exists) return prev.map(s => s.id === slideId ? newSlideObj : s);
+      return [...prev, newSlideObj];
+    });
+
+    try {
+      await syncUnsavedStarterSlides(otherSlides);
+      await saveSlideToDb(newSlideObj);
+    } catch (e) {
+      console.warn('Firestore slide sync error:', e);
+    }
+
+    const wasEditing = Boolean(editingSlideId);
+    resetSlideForm();
+    showToast(wasEditing ? 'স্লাইড আপডেট হয়েছে' : 'নতুন স্লাইড যুক্ত হয়েছে');
   };
 
   const handleDeleteSlide = async (id: string) => {
@@ -351,11 +473,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return showToast('কমপক্ষে একটি স্লাইড থাকা আবশ্যক', 'error');
     }
     if (window.confirm('স্লাইডটি মুছে ফেলতে চান?')) {
-      setSlides(prev => prev.filter(s => s.id !== id));
+      const remainingSlides = slides.filter(s => s.id !== id);
+      setSlides(remainingSlides);
       try {
+        await syncUnsavedStarterSlides(remainingSlides);
         await deleteSlideFromDb(id);
       } catch (e) {
         console.warn('Firestore slide delete error:', e);
+      }
+      if (editingSlideId === id) {
+        resetSlideForm();
       }
       showToast('স্লাইড মুছে ফেলা হয়েছে', 'error');
     }
@@ -1621,9 +1748,20 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           
           <div className="lg:col-span-5 bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-            <h3 className="font-black text-slate-900 text-lg">
-              {editingSlideId ? 'স্লাইড সম্পাদনা' : 'হোমপেজ স্লাইড যোগ করুন'}
-            </h3>
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="font-black text-slate-900 text-lg">
+                {editingSlideId ? 'স্লাইড সম্পাদনা' : 'হোমপেজ স্লাইড যোগ করুন'}
+              </h3>
+              {editingSlideId && (
+                <button
+                  type="button"
+                  onClick={resetSlideForm}
+                  className="text-xs font-bold text-red-600 hover:underline"
+                >
+                  বাতিল
+                </button>
+              )}
+            </div>
 
             <form onSubmit={handleSaveSlide} className="space-y-4">
               <div>
@@ -1633,8 +1771,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <input
                   type="text"
                   required
+                  maxLength={200}
                   placeholder="স্লাইডের আকর্ষণীয় স্লোগান বা শিরোনাম"
-                  value={slideForm.title}
+                  value={slideForm.title || ''}
                   onChange={(e) => setSlideForm({ ...slideForm, title: e.target.value })}
                   className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
                 />
@@ -1646,6 +1785,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </label>
                 <input
                   type="text"
+                  maxLength={200}
                   placeholder="যেমন: ইউনিয়ন পরিষদ নির্বাচন"
                   value={slideForm.subtitle || ''}
                   onChange={(e) => setSlideForm({ ...slideForm, subtitle: e.target.value })}
@@ -1659,6 +1799,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </label>
                 <textarea
                   rows={3}
+                  maxLength={1000}
                   placeholder="স্লাইডের বিস্তারিত বার্তা বা স্লোগান..."
                   value={slideForm.description || ''}
                   onChange={(e) => setSlideForm({ ...slideForm, description: e.target.value })}
@@ -1666,18 +1807,130 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  ছবির URL বা পাথ *
+              {/* Dual Slide Image Picker: URL or Device Upload */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                  স্লাইডের ছবি নির্বাচন করুন *
                 </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="/assets/aistudio/FB_IMG_1793299488752_13af9b31.jpg"
-                  value={slideForm.imageUrl}
-                  onChange={(e) => setSlideForm({ ...slideForm, imageUrl: e.target.value })}
-                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600 font-mono text-xs"
-                />
+
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setSlideImageMode('url')}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                      slideImageMode === 'url'
+                        ? 'bg-white text-emerald-800 shadow-sm font-black'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>ছবির URL দিন</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSlideImageMode('upload')}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                      slideImageMode === 'upload'
+                        ? 'bg-white text-emerald-800 shadow-sm font-black'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>ডিভাইস থেকে আপলোড</span>
+                  </button>
+                </div>
+
+                {slideImageMode === 'url' ? (
+                  <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      placeholder="https://example.com/banner.jpg অথবা /assets/..."
+                      value={slideForm.imageUrl?.startsWith('data:image/') ? '' : (slideForm.imageUrl || '')}
+                      onChange={(e) => {
+                        setSlideUploadFileName('');
+                        setSlideForm({ ...slideForm, imageUrl: e.target.value });
+                      }}
+                      className="w-full p-3 rounded-xl border border-slate-200 font-semibold outline-none focus:border-emerald-600 font-mono text-xs"
+                    />
+                    <p className="text-[11px] text-slate-400">
+                      অনলাইন ছবির সরাসরি লিংক (https://...) অথবা পোর্টালের অভ্যন্তরীণ পাথ দিন।
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const droppedFile = e.dataTransfer.files?.[0];
+                      void handleSlideImageFileSelect(droppedFile);
+                    }}
+                    className="relative"
+                  >
+                    <label className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50 cursor-pointer transition-colors text-center">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                        {isProcessingSlideImage ? (
+                          <RefreshCw className="w-5 h-5 animate-spin" />
+                        ) : (
+                          <Upload className="w-5 h-5" />
+                        )}
+                      </div>
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-black text-emerald-900">
+                          {isProcessingSlideImage
+                            ? 'ছবি অপ্টিমাইজ করা হচ্ছে...'
+                            : 'মোবাইল বা কম্পিউটার থেকে ছবি বেছে নিন'}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {slideUploadFileName
+                            ? `নির্বাচিত ফাইল: ${slideUploadFileName}`
+                            : 'ক্লিক করুন অথবা ছবি এখানে ড্র্যাগ করুন (JPG, PNG, WebP)'}
+                        </p>
+                      </div>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={isProcessingSlideImage}
+                        onChange={(e) => {
+                          const selectedFile = e.target.files?.[0];
+                          void handleSlideImageFileSelect(selectedFile);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* Live Image Preview */}
+                {slideForm.imageUrl && (
+                  <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-emerald-950/95 p-2 space-y-2">
+                    <div className="relative h-40 w-full rounded-xl overflow-hidden bg-emerald-950 flex items-center justify-center">
+                      <img
+                        src={slideForm.imageUrl}
+                        alt="স্লাইড প্রিভিউ"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between px-1.5 text-[11px] text-slate-200">
+                      <span className="font-semibold truncate">
+                        {slideForm.imageUrl.startsWith('data:image/')
+                          ? `ডিভাইস থেকে আপলোড (${Math.round(slideForm.imageUrl.length / 1024)} KB)`
+                          : 'ছবির লিংক (URL) প্রিভিউ'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSlideUploadFileName('');
+                          setSlideForm({ ...slideForm, imageUrl: '' });
+                        }}
+                        className="text-rose-300 hover:text-rose-200 font-bold shrink-0 ml-2"
+                      >
+                        ছবি সরান
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1686,6 +1939,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </label>
                 <input
                   type="text"
+                  maxLength={100}
                   placeholder="যেমন: উন্নয়নের অঙ্গীকার"
                   value={slideForm.badge || ''}
                   onChange={(e) => setSlideForm({ ...slideForm, badge: e.target.value })}
@@ -1695,7 +1949,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <button
                 type="submit"
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm"
+                disabled={isProcessingSlideImage}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm"
               >
                 <Save className="w-4 h-4" />
                 <span>{editingSlideId ? 'স্লাইড আপডেট করুন' : 'স্লাইড যোগ করুন'}</span>
@@ -1717,14 +1972,20 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <img
                     src={s.imageUrl}
                     alt={s.title}
+                    referrerPolicy="no-referrer"
                     className="w-full sm:w-44 h-36 object-cover bg-emerald-950"
                   />
                   <div className="p-4 flex-1 flex flex-col justify-between">
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[10px] font-bold uppercase bg-slate-100 px-2 py-0.5 rounded text-slate-600">
-                          স্লাইড {idx + 1}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold uppercase bg-slate-100 px-2 py-0.5 rounded text-slate-600">
+                            স্লাইড {idx + 1}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-500">
+                            {s.imageUrl?.startsWith('data:image/') ? 'ডিভাইস আপলোড' : 'URL ছবি'}
+                          </span>
+                        </div>
                         <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded">
                           {s.badge}
                         </span>
@@ -1735,9 +1996,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div className="flex items-center justify-end gap-2 pt-2 border-t mt-2">
                       <button
+                        type="button"
                         onClick={() => {
                           setEditingSlideId(s.id);
                           setSlideForm(s);
+                          setSlideImageMode(s.imageUrl?.startsWith('data:image/') ? 'upload' : 'url');
+                          setSlideUploadFileName('');
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         className="text-xs text-slate-600 hover:text-emerald-700 font-bold px-2 py-1 rounded"
@@ -1745,6 +2009,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         সম্পাদনা
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleDeleteSlide(s.id)}
                         className="text-xs text-red-600 hover:text-red-700 font-bold px-2 py-1 rounded"
                       >
