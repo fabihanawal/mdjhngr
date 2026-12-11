@@ -17,6 +17,8 @@ import {
   getAuth, 
   GoogleAuthProvider, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   signOut, 
   onAuthStateChanged,
   User as FirebaseUser
@@ -386,9 +388,101 @@ export async function deleteSocialLinkFromDb(id: string): Promise<void> {
 }
 
 // Auth Helpers
+export interface FormattedAuthError {
+  code: string;
+  message: string;
+  isPopupError: boolean;
+  isDomainError: boolean;
+  hostname: string;
+}
+
+export function formatGoogleAuthError(err: unknown): FormattedAuthError {
+  const anyErr = err as { code?: string; message?: string } | null;
+  const code = anyErr?.code || '';
+  const rawMessage = anyErr?.message || '';
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/popup-blocked') {
+    return {
+      code,
+      message: 'ব্রাউজার পপ-আপ ব্লক করেছে। ব্রাউজার থেকে পপ-আপ অনুমতি দিন, অথবা নিচের বিকল্প পদ্ধতিতে লগইন করুন।',
+      isPopupError: true,
+      isDomainError: false,
+      hostname
+    };
+  }
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      message: 'লগইন পপ-আপটি সম্পূর্ণ হওয়ার আগেই বন্ধ হয়ে গেছে। আবার চেষ্টা করুন অথবা নতুন ট্যাবে খুলে লগইন করুন।',
+      isPopupError: true,
+      isDomainError: false,
+      hostname
+    };
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      code,
+      message: `এই ডোমেইনটি (${hostname}) Firebase Auth-এ অনুমোদিত নয়। Firebase Console > Authentication > Settings > Authorized domains-এ "${hostname}" যোগ করুন।`,
+      isPopupError: false,
+      isDomainError: true,
+      hostname
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      message: 'Firebase Console-এ Google Sign-In চালু করা নেই। Authentication > Sign-in method থেকে Google চালু করুন।',
+      isPopupError: false,
+      isDomainError: false,
+      hostname
+    };
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      message: 'ইন্টারনেট সংযোগ বা নেটওয়ার্কের কারণে লগইন সম্পন্ন হয়নি। সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+      isPopupError: false,
+      isDomainError: false,
+      hostname
+    };
+  }
+
+  if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported' || code === 'auth/internal-error') {
+    return {
+      code,
+      message: `এই ব্রাউজার/প্রিভিউ ফ্রেমে পপ-আপ লগইন বাধাগ্রস্ত হয়েছে (${code})। অনুগ্রহ করে সরাসরি নতুন ট্যাবে অ্যাপটি খুলে লগইন করুন।`,
+      isPopupError: true,
+      isDomainError: false,
+      hostname
+    };
+  }
+
+  return {
+    code,
+    message: `গুগল লগইন সম্পন্ন করা যায়নি${code ? ` (${code})` : ''}। অনুগ্রহ করে আবার চেষ্টা করুন অথবা নতুন ট্যাবে খুলে লগইন করুন।`,
+    isPopupError: true,
+    isDomainError: false,
+    hostname
+  };
+}
+
 export async function loginWithGoogle(): Promise<FirebaseUser> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
+}
+
+export async function loginWithGoogleRedirect(): Promise<void> {
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function checkGoogleRedirectResult(): Promise<FirebaseUser | null> {
+  const result = await getRedirectResult(auth);
+  return result?.user || null;
 }
 
 export async function logoutUser(): Promise<void> {

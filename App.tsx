@@ -40,6 +40,9 @@ import {
 import { 
   auth, 
   loginWithGoogle, 
+  loginWithGoogleRedirect,
+  checkGoogleRedirectResult,
+  formatGoogleAuthError,
   logoutUser, 
   subscribeReports, 
   subscribeSlides, 
@@ -51,7 +54,8 @@ import {
   testConnection,
   AUTHORIZED_ADMIN_EMAILS,
   checkIsAdmin,
-  canWriteAdminToDb
+  canWriteAdminToDb,
+  FormattedAuthError
 } from './services/firebase';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 
@@ -112,11 +116,28 @@ const App: React.FC = () => {
     }
   }, [mpData]);
 
-  // Test Firebase connection on mount
+  // Test Firebase connection and handle any pending Google redirect login on mount
   useEffect(() => {
     testConnection();
     // Clear legacy unauthenticated admin session flag so Firebase Auth is always authoritative
     localStorage.removeItem('badalgachhi_admin_session');
+
+    checkGoogleRedirectResult()
+      .then((user) => {
+        if (user) {
+          setCurrentUser(user);
+          if (checkIsAdmin(user.email, mpData.authorizedEmails)) {
+            setIsDemoMode(false);
+            showToast('অ্যাডমিন প্যানেলে স্বাগতম!');
+          } else {
+            showToast(`লগইনকৃত ইমেইল (${user.email}) অনুমোদিত অ্যাডমিন তালিকায় নেই।`, 'error');
+          }
+        }
+      })
+      .catch((err) => {
+        const info = formatGoogleAuthError(err);
+        showToast(info.message, 'error');
+      });
   }, []);
 
   // Sync auth state
@@ -244,8 +265,19 @@ const App: React.FC = () => {
       }
       showToast(`আপনার ইমেইল (${user.email}) অনুমোদিত অ্যাডমিন তালিকায় নেই।`, 'error');
       return false;
-    } catch {
-      showToast('গুগল লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে পপ-আপ অনুমোদন করুন।', 'error');
+    } catch (err) {
+      const info = formatGoogleAuthError(err);
+      if (info.code === 'auth/popup-blocked' && typeof window !== 'undefined' && window.self === window.top) {
+        try {
+          await loginWithGoogleRedirect();
+          return false;
+        } catch (redirectErr) {
+          const redirectInfo = formatGoogleAuthError(redirectErr);
+          showToast(redirectInfo.message, 'error');
+          return false;
+        }
+      }
+      showToast(info.message, 'error');
       return false;
     }
   };
@@ -473,8 +505,13 @@ const AdminLogin: React.FC<{
   onLoginSuccess: (user: FirebaseUser) => void;
   onEnterDemoMode: () => void;
 }> = ({ currentUser, candidate, onLoginSuccess, onEnterDemoMode }) => {
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState<FormattedAuthError | null>(null);
+  const [unauthorizedEmailError, setUnauthorizedEmailError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const isInsideIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '/admin';
 
   const allowedEmails = Array.from(
     new Set([
@@ -485,18 +522,43 @@ const AdminLogin: React.FC<{
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
-    setError('');
+    setErrorInfo(null);
+    setUnauthorizedEmailError('');
     try {
       const user = await loginWithGoogle();
       if (checkIsAdmin(user.email, candidate?.authorizedEmails)) {
         onLoginSuccess(user);
       } else {
-        setError(`আপনার লগইনকৃত ইমেইল: ${user.email}। এডমিন প্যানেলের অনুমোদিত ইমেইল: ${allowedEmails.join(', ')}।`);
+        setUnauthorizedEmailError(`আপনার লগইনকৃত ইমেইল: ${user.email}। এডমিন প্যানেলের অনুমোদিত ইমেইল: ${allowedEmails.join(', ')}।`);
       }
-    } catch {
-      setError('গুগল লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে পপ-আপ অনুমোদন করুন।');
+    } catch (err) {
+      const info = formatGoogleAuthError(err);
+      // In standalone browser tabs (not inside an iframe), auto-fallback to redirect when popup is blocked
+      if (info.code === 'auth/popup-blocked' && !isInsideIframe) {
+        try {
+          await loginWithGoogleRedirect();
+          return;
+        } catch (redirectErr) {
+          setErrorInfo(formatGoogleAuthError(redirectErr));
+          setIsLoading(false);
+          return;
+        }
+      }
+      setErrorInfo(info);
     }
     setIsLoading(false);
+  };
+
+  const handleRedirectSignIn = async () => {
+    setIsLoading(true);
+    setErrorInfo(null);
+    setUnauthorizedEmailError('');
+    try {
+      await loginWithGoogleRedirect();
+    } catch (err) {
+      setErrorInfo(formatGoogleAuthError(err));
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -533,11 +595,11 @@ const AdminLogin: React.FC<{
           </div>
         </div>
 
-        {error && (
+        {unauthorizedEmailError && (
           <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-2xl text-xs mb-6 text-left space-y-2">
             <p className="font-bold flex items-center gap-1.5">
               <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
-              <span>{error}</span>
+              <span>{unauthorizedEmailError}</span>
             </p>
             {currentUser && !checkIsAdmin(currentUser.email, candidate?.authorizedEmails) && (
               <div className="pt-2 border-t border-red-200">
@@ -547,6 +609,57 @@ const AdminLogin: React.FC<{
                 >
                   লোকাল প্রিভিউ মোডে দেখুন (ডাটাবেসে সেভ হবে না)
                 </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {errorInfo && (
+          <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-2xl text-xs mb-6 text-left space-y-3">
+            <p className="font-bold flex items-start gap-2 leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600 mt-0.5" />
+              <span>{errorInfo.message}</span>
+            </p>
+
+            {errorInfo.isDomainError && errorInfo.hostname && (
+              <div className="bg-white/90 border border-red-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                <code className="text-[11px] font-mono text-slate-800 truncate">{errorInfo.hostname}</code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(errorInfo.hostname);
+                    setCopiedDomain(true);
+                    setTimeout(() => setCopiedDomain(false), 2000);
+                  }}
+                  className="shrink-0 bg-slate-900 text-white px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                >
+                  {copiedDomain ? 'কপি হয়েছে' : 'ডোমেইন কপি'}
+                </button>
+              </div>
+            )}
+
+            {errorInfo.isPopupError && (
+              <div className="pt-2 border-t border-red-200 flex flex-col gap-2">
+                {isInsideIframe && (
+                  <a
+                    href={currentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full text-center bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 px-3 rounded-xl text-xs transition-colors"
+                  >
+                    নতুন ট্যাবে অ্যাপ খুলে Google লগইন করুন
+                  </a>
+                )}
+                {!isInsideIframe && (
+                  <button
+                    type="button"
+                    onClick={handleRedirectSignIn}
+                    disabled={isLoading}
+                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 px-3 rounded-xl text-xs transition-colors disabled:opacity-50"
+                  >
+                    পপ-আপ ছাড়া Redirect পদ্ধতিতে সাইন ইন করুন
+                  </button>
+                )}
               </div>
             )}
           </div>
