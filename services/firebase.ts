@@ -41,17 +41,34 @@ googleProvider.setCustomParameters({
   prompt: 'select_account'
 });
 
-// Authorized admin email & dynamic check
+// Authorized admin emails & dynamic check
 export const AUTHORIZED_ADMIN_EMAIL = 'rstsbd@gmail.com';
+export const AUTHORIZED_ADMIN_EMAILS = ['rstsbd@gmail.com', 'tayebkjl@gmail.com'];
 
 export function checkIsAdmin(email?: string | null, additionalEmails?: string[]): boolean {
   if (!email) return false;
   const target = email.toLowerCase().trim();
-  if (target === AUTHORIZED_ADMIN_EMAIL.toLowerCase()) return true;
+  if (AUTHORIZED_ADMIN_EMAILS.some(e => e.toLowerCase().trim() === target)) return true;
   if (additionalEmails && Array.isArray(additionalEmails)) {
     return additionalEmails.some(e => e.toLowerCase().trim() === target);
   }
   return false;
+}
+
+export function canWriteAdminToDb(additionalEmails?: string[]): boolean {
+  const user = auth.currentUser;
+  if (!user) return false;
+  return checkIsAdmin(user.email, additionalEmails);
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned as T;
 }
 
 // Error Handler conforming strictly to FirestoreErrorInfo requirement
@@ -102,10 +119,10 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Test connection on boot
+// Test connection on boot against a publicly readable document
 export async function testConnection(): Promise<boolean> {
   try {
-    await getDocFromServer(doc(db, 'system', 'connection'));
+    await getDocFromServer(doc(db, 'candidateProfile', 'main'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
@@ -142,7 +159,7 @@ export function subscribeReports(
 
 export async function addReportToDb(report: CitizenReport): Promise<void> {
   try {
-    await setDoc(doc(db, 'reports', report.id), report);
+    await setDoc(doc(db, 'reports', report.id), stripUndefined({ ...report }));
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `reports/${report.id}`);
   }
@@ -150,7 +167,7 @@ export async function addReportToDb(report: CitizenReport): Promise<void> {
 
 export async function updateReportInDb(id: string, updates: Partial<CitizenReport>): Promise<void> {
   try {
-    await updateDoc(doc(db, 'reports', id), updates);
+    await updateDoc(doc(db, 'reports', id), stripUndefined({ ...updates }));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `reports/${id}`);
   }
@@ -186,7 +203,7 @@ export function subscribeSlides(
 
 export async function saveSlideToDb(slide: Slide): Promise<void> {
   try {
-    await setDoc(doc(db, 'slides', slide.id), slide);
+    await setDoc(doc(db, 'slides', slide.id), stripUndefined({ ...slide }));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `slides/${slide.id}`);
   }
@@ -222,7 +239,7 @@ export function subscribeServices(
 
 export async function saveServiceToDb(service: ServiceContent): Promise<void> {
   try {
-    await setDoc(doc(db, 'services', service.id), service);
+    await setDoc(doc(db, 'services', service.id), stripUndefined({ ...service }));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `services/${service.id}`);
   }
@@ -258,7 +275,7 @@ export function subscribeNews(
 
 export async function saveNewsToDb(newsItem: NewsItem): Promise<void> {
   try {
-    await setDoc(doc(db, 'news', newsItem.id), newsItem);
+    await setDoc(doc(db, 'news', newsItem.id), stripUndefined({ ...newsItem }));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `news/${newsItem.id}`);
   }
@@ -292,7 +309,7 @@ export function subscribeCandidateProfile(
 
 export async function saveCandidateProfileToDb(profile: CandidateProfile): Promise<void> {
   try {
-    await setDoc(doc(db, 'candidateProfile', 'main'), profile);
+    await setDoc(doc(db, 'candidateProfile', 'main'), stripUndefined({ ...profile }));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'candidateProfile/main');
   }
@@ -320,7 +337,7 @@ export function subscribeEmergencyContacts(
 
 export async function saveEmergencyContactToDb(contact: EmergencyContact): Promise<void> {
   try {
-    await setDoc(doc(db, 'emergencyContacts', contact.id), contact);
+    await setDoc(doc(db, 'emergencyContacts', contact.id), stripUndefined({ ...contact }));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `emergencyContacts/${contact.id}`);
   }
@@ -354,7 +371,7 @@ export function subscribeSocialLinks(
 
 export async function saveSocialLinkToDb(link: SocialLink): Promise<void> {
   try {
-    await setDoc(doc(db, 'socialLinks', link.id), link);
+    await setDoc(doc(db, 'socialLinks', link.id), stripUndefined({ ...link }));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `socialLinks/${link.id}`);
   }

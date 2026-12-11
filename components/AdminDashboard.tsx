@@ -73,7 +73,8 @@ import {
   saveEmergencyContactToDb,
   deleteEmergencyContactFromDb,
   saveSocialLinkToDb,
-  deleteSocialLinkFromDb
+  deleteSocialLinkFromDb,
+  canWriteAdminToDb
 } from '../services/firebase';
 import { SocialPlatformIcon, SOCIAL_PLATFORM_META } from './SocialIcon';
 
@@ -85,6 +86,8 @@ interface AdminDashboardProps {
   services: ServiceContent[];
   emergencyContacts?: EmergencyContact[];
   socialLinks?: SocialLink[];
+  isCloudAdmin?: boolean;
+  onCloudLogin?: () => Promise<boolean>;
   onUpdateStatus: (id: string, status: ReportStatus, notes?: string) => void;
   onDeleteReport: (id: string) => void;
   setSlides: React.Dispatch<React.SetStateAction<Slide[]>>;
@@ -105,6 +108,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   services, 
   emergencyContacts = [],
   socialLinks = [],
+  isCloudAdmin,
+  onCloudLogin,
   onUpdateStatus, 
   onDeleteReport, 
   setSlides, 
@@ -116,6 +121,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
   showToast,
   onLogout 
 }) => {
+  const hasCloudWriteAccess = Boolean(
+    (isCloudAdmin ?? true) && canWriteAdminToDb(mpData.authorizedEmails)
+  );
   const [activeTab, setActiveTab] = useState<'reports' | 'services' | 'slideshow' | 'news' | 'profile' | 'emergency' | 'social'>('reports');
   const [filter, setFilter] = useState<ReportStatus | 'All'>('All');
   const [search, setSearch] = useState('');
@@ -227,24 +235,29 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (selectedReport) {
       const updatedNotes = adminNote || selectedReport.adminNotes || '';
       onUpdateStatus(selectedReport.id, status, updatedNotes);
-      try {
-        await updateReportInDb(selectedReport.id, { status, adminNotes: updatedNotes });
-      } catch (e) {
-        console.warn('Firebase update fallback:', e);
+      if (hasCloudWriteAccess) {
+        try {
+          await updateReportInDb(selectedReport.id, { status, adminNotes: updatedNotes });
+        } catch (e) {
+          console.warn('Firebase update error:', e);
+          showToast('ডাটাবেসে আপডেট করতে সমস্যা হয়েছে — অনুগ্রহ করে পুনরায় চেষ্টা করুন', 'error');
+        }
       }
       setSelectedReport(null);
       setAdminNote('');
-      showToast('রিপোর্ট স্ট্যাটাস সফলভাবে আপডেট করা হয়েছে');
+      showToast(hasCloudWriteAccess ? 'রিপোর্ট স্ট্যাটাস সফলভাবে আপডেট করা হয়েছে' : 'লোকাল প্রিভিউতে আপডেট হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)');
     }
   };
 
   const handleDeleteReport = async (id: string) => {
     if (window.confirm('আপনি কি নিশ্চিতভাবে এই রিপোর্টটি মুছে ফেলতে চান?')) {
       onDeleteReport(id);
-      try {
-        await deleteReportFromDb(id);
-      } catch (e) {
-        console.warn('Firebase delete fallback:', e);
+      if (hasCloudWriteAccess) {
+        try {
+          await deleteReportFromDb(id);
+        } catch (e) {
+          console.warn('Firebase delete error:', e);
+        }
       }
       if (selectedReport?.id === id) setSelectedReport(null);
       showToast('রিপোর্ট মুছে ফেলা হয়েছে', 'error');
@@ -279,12 +292,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return [newServiceObj, ...prev];
     });
 
-    try {
-      await saveServiceToDb(newServiceObj);
-    } catch (e) {
-      console.warn('Firestore service sync error:', e);
+    if (hasCloudWriteAccess) {
+      try {
+        await saveServiceToDb(newServiceObj);
+      } catch (e) {
+        console.warn('Firestore service sync error:', e);
+        showToast('ডাটাবেসে সেভ করতে সমস্যা হয়েছে — পুনরায় Google সাইন-ইন যাচাই করুন', 'error');
+      }
     }
 
+    const wasEditing = Boolean(editingServiceId);
     setEditingServiceId(null);
     setServiceForm({
       category: 'Education',
@@ -296,16 +313,22 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       link: '',
       isNew: true
     });
-    showToast(editingServiceId ? 'সেবা তথ্য আপডেট হয়েছে' : 'নতুন সেবা সফলভাবে সংযোজন করা হয়েছে');
+    showToast(
+      hasCloudWriteAccess
+        ? (wasEditing ? 'সেবা তথ্য আপডেট হয়েছে' : 'নতুন সেবা সফলভাবে সংযোজন করা হয়েছে')
+        : 'লোকাল প্রিভিউতে সংরক্ষিত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
   };
 
   const handleDeleteService = async (id: string) => {
     if (window.confirm('এই সেবা তথ্যটি মুছে ফেলতে চান?')) {
       setServices(prev => prev.filter(s => s.id !== id));
-      try {
-        await deleteServiceFromDb(id);
-      } catch (e) {
-        console.warn('Firestore service delete error:', e);
+      if (hasCloudWriteAccess) {
+        try {
+          await deleteServiceFromDb(id);
+        } catch (e) {
+          console.warn('Firestore service delete error:', e);
+        }
       }
       showToast('সেবা তথ্য মুছে ফেলা হয়েছে', 'error');
     }
@@ -456,16 +479,24 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return [...prev, newSlideObj];
     });
 
-    try {
-      await syncUnsavedStarterSlides(otherSlides);
-      await saveSlideToDb(newSlideObj);
-    } catch (e) {
-      console.warn('Firestore slide sync error:', e);
+    if (hasCloudWriteAccess) {
+      try {
+        await syncUnsavedStarterSlides(otherSlides);
+        await saveSlideToDb(newSlideObj);
+      } catch (e) {
+        console.warn('Firestore slide sync error:', e);
+        showToast('ডাটাবেসে স্লাইড সেভ করতে সমস্যা হয়েছে — অনুগ্রহ করে Google অ্যাডমিন লগইন যাচাই করুন', 'error');
+        return;
+      }
     }
 
     const wasEditing = Boolean(editingSlideId);
     resetSlideForm();
-    showToast(wasEditing ? 'স্লাইড আপডেট হয়েছে' : 'নতুন স্লাইড যুক্ত হয়েছে');
+    showToast(
+      hasCloudWriteAccess
+        ? (wasEditing ? 'স্লাইড আপডেট হয়েছে' : 'নতুন স্লাইড যুক্ত হয়েছে')
+        : 'লোকাল প্রিভিউতে স্লাইড যুক্ত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
   };
 
   const handleDeleteSlide = async (id: string) => {
@@ -475,11 +506,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (window.confirm('স্লাইডটি মুছে ফেলতে চান?')) {
       const remainingSlides = slides.filter(s => s.id !== id);
       setSlides(remainingSlides);
-      try {
-        await syncUnsavedStarterSlides(remainingSlides);
-        await deleteSlideFromDb(id);
-      } catch (e) {
-        console.warn('Firestore slide delete error:', e);
+      if (hasCloudWriteAccess) {
+        try {
+          await syncUnsavedStarterSlides(remainingSlides);
+          await deleteSlideFromDb(id);
+        } catch (e) {
+          console.warn('Firestore slide delete error:', e);
+        }
       }
       if (editingSlideId === id) {
         resetSlideForm();
@@ -512,12 +545,15 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return [newNewsObj, ...prev];
     });
 
-    try {
-      await saveNewsToDb(newNewsObj);
-    } catch (e) {
-      console.warn('Firestore news sync error:', e);
+    if (hasCloudWriteAccess) {
+      try {
+        await saveNewsToDb(newNewsObj);
+      } catch (e) {
+        console.warn('Firestore news sync error:', e);
+      }
     }
 
+    const wasEditing = Boolean(editingNewsId);
     setEditingNewsId(null);
     setNewsForm({
       title: '',
@@ -527,16 +563,22 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       category: 'নির্বাচনী প্রচারণা',
       isPinned: false
     });
-    showToast(editingNewsId ? 'সংবাদ আপডেট হয়েছে' : 'নতুন প্রচারণা সংবাদ প্রকাশিত হয়েছে');
+    showToast(
+      hasCloudWriteAccess
+        ? (wasEditing ? 'সংবাদ আপডেট হয়েছে' : 'নতুন প্রচারণা সংবাদ প্রকাশিত হয়েছে')
+        : 'লোকাল প্রিভিউতে সংবাদ যুক্ত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
   };
 
   const handleDeleteNews = async (id: string) => {
     if (window.confirm('সংবাদটি মুছে ফেলতে চান?')) {
       setNews(prev => prev.filter(n => n.id !== id));
-      try {
-        await deleteNewsFromDb(id);
-      } catch (e) {
-        console.warn('Firestore news delete error:', e);
+      if (hasCloudWriteAccess) {
+        try {
+          await deleteNewsFromDb(id);
+        } catch (e) {
+          console.warn('Firestore news delete error:', e);
+        }
       }
       showToast('সংবাদ মুছে ফেলা হয়েছে', 'error');
     }
@@ -567,12 +609,15 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
     }
 
-    try {
-      await saveEmergencyContactToDb(newEmObj);
-    } catch (e) {
-      console.warn('Firestore emergency sync error:', e);
+    if (hasCloudWriteAccess) {
+      try {
+        await saveEmergencyContactToDb(newEmObj);
+      } catch (e) {
+        console.warn('Firestore emergency sync error:', e);
+      }
     }
 
+    const wasEditing = Boolean(editingEmergencyId);
     setEditingEmergencyId(null);
     setEmergencyForm({
       title: '',
@@ -581,7 +626,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       availableHours: '২৪ ঘণ্টা',
       location: ''
     });
-    showToast(editingEmergencyId ? 'জরুরি নম্বর আপডেট হয়েছে' : 'নতুন জরুরি নম্বর যুক্ত হয়েছে');
+    showToast(
+      hasCloudWriteAccess
+        ? (wasEditing ? 'জরুরি নম্বর আপডেট হয়েছে' : 'নতুন জরুরি নম্বর যুক্ত হয়েছে')
+        : 'লোকাল প্রিভিউতে সংরক্ষিত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
   };
 
   const handleDeleteEmergency = async (id: string) => {
@@ -589,10 +638,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (setEmergencyContacts) {
         setEmergencyContacts(prev => prev.filter(e => e.id !== id));
       }
-      try {
-        await deleteEmergencyContactFromDb(id);
-      } catch (e) {
-        console.warn('Firestore emergency delete error:', e);
+      if (hasCloudWriteAccess) {
+        try {
+          await deleteEmergencyContactFromDb(id);
+        } catch (e) {
+          console.warn('Firestore emergency delete error:', e);
+        }
       }
       showToast('জরুরি নম্বর মুছে ফেলা হয়েছে', 'error');
     }
@@ -645,13 +696,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
     }
 
-    try {
-      await syncUnsavedStarterSocials(otherLinks);
-      await saveSocialLinkToDb(newSocialObj);
-    } catch (err) {
-      console.warn('Firestore social link sync error:', err);
+    if (hasCloudWriteAccess) {
+      try {
+        await syncUnsavedStarterSocials(otherLinks);
+        await saveSocialLinkToDb(newSocialObj);
+      } catch (err) {
+        console.warn('Firestore social link sync error:', err);
+      }
     }
 
+    const wasEditing = Boolean(editingSocialId);
     setEditingSocialId(null);
     setSocialForm({
       platform: 'Facebook',
@@ -659,7 +713,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       url: '',
       isActive: true
     });
-    showToast(editingSocialId ? 'সোশ্যাল মিডিয়া লিংক আপডেট হয়েছে' : 'নতুন সোশ্যাল মিডিয়া লিংক যুক্ত হয়েছে');
+    showToast(
+      hasCloudWriteAccess
+        ? (wasEditing ? 'সোশ্যাল মিডিয়া লিংক আপডেট হয়েছে' : 'নতুন সোশ্যাল মিডিয়া লিংক যুক্ত হয়েছে')
+        : 'লোকাল প্রিভিউতে সংরক্ষিত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
   };
 
   const handleToggleSocialActive = async (item: SocialLink) => {
@@ -673,11 +731,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setSocialLinks(prev => prev.map(s => s.id === item.id ? updatedItem : s));
     }
 
-    try {
-      await syncUnsavedStarterSocials(otherLinks);
-      await saveSocialLinkToDb(updatedItem);
-    } catch (err) {
-      console.warn('Firestore social toggle error:', err);
+    if (hasCloudWriteAccess) {
+      try {
+        await syncUnsavedStarterSocials(otherLinks);
+        await saveSocialLinkToDb(updatedItem);
+      } catch (err) {
+        console.warn('Firestore social toggle error:', err);
+      }
     }
 
     showToast(updatedItem.isActive ? 'ফুটারে প্রদর্শন চালু করা হয়েছে' : 'ফুটার থেকে লুকানো হয়েছে');
@@ -689,11 +749,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (setSocialLinks) {
         setSocialLinks(remainingLinks);
       }
-      try {
-        await syncUnsavedStarterSocials(remainingLinks);
-        await deleteSocialLinkFromDb(id);
-      } catch (err) {
-        console.warn('Firestore social delete error:', err);
+      if (hasCloudWriteAccess) {
+        try {
+          await syncUnsavedStarterSocials(remainingLinks);
+          await deleteSocialLinkFromDb(id);
+        } catch (err) {
+          console.warn('Firestore social delete error:', err);
+        }
       }
       if (editingSocialId === id) {
         setEditingSocialId(null);
@@ -712,10 +774,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (setSocialLinks) {
       setSocialLinks(INITIAL_SOCIAL_LINKS);
     }
-    try {
-      await Promise.all(INITIAL_SOCIAL_LINKS.map(link => saveSocialLinkToDb(link)));
-    } catch (err) {
-      console.warn('Firestore default socials restore error:', err);
+    if (hasCloudWriteAccess) {
+      try {
+        await Promise.all(INITIAL_SOCIAL_LINKS.map(link => saveSocialLinkToDb(link)));
+      } catch (err) {
+        console.warn('Firestore default socials restore error:', err);
+      }
     }
     showToast('ডিফল্ট সোশ্যাল মিডিয়া লিংকসমূহ লোড করা হয়েছে');
   };
@@ -743,12 +807,18 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     setMpData(updatedProfile);
-    try {
-      await saveCandidateProfileToDb(updatedProfile);
-    } catch (e) {
-      console.warn('Firestore profile sync error:', e);
+    if (hasCloudWriteAccess) {
+      try {
+        await saveCandidateProfileToDb(updatedProfile);
+      } catch (e) {
+        console.warn('Firestore profile sync error:', e);
+      }
     }
-    showToast('প্রার্থীর তথ্য, এলাকা ও ইশতেহার সফলভাবে সংরক্ষিত হয়েছে');
+    showToast(
+      hasCloudWriteAccess
+        ? 'প্রার্থীর তথ্য, এলাকা ও ইশতেহার সফলভাবে সংরক্ষিত হয়েছে'
+        : 'লোকাল প্রিভিউতে সংরক্ষিত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
   };
 
   // Template loader for showing clients / new candidates
@@ -837,6 +907,32 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
         </div>
       </div>
+
+      {/* Local Preview Mode Warning Banner when not signed in via Firebase Auth */}
+      {!hasCloudWriteAccess && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 p-4 sm:p-5 rounded-2xl shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm space-y-0.5">
+              <p className="font-black text-amber-950">
+                লোকাল প্রিভিউ মোড সক্রিয় — ডাটাবেস সিঙ্ক বন্ধ রয়েছে
+              </p>
+              <p className="text-amber-800">
+                আপনি বর্তমানে অনুমোদিত Google অ্যাকাউন্ট দিয়ে সাইন-ইন না করায় পরিবর্তনগুলো কেবল এই ব্রাউজারে সেভ হচ্ছে। ফায়ারবেসে স্থায়ীভাবে সেভ করতে Google দিয়ে লগইন করুন।
+              </p>
+            </div>
+          </div>
+          {onCloudLogin && (
+            <button
+              type="button"
+              onClick={() => void onCloudLogin()}
+              className="shrink-0 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs px-4 py-2.5 rounded-xl shadow transition-colors whitespace-nowrap"
+            >
+              Google দিয়ে সাইন ইন করুন
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Navigation Tabs */}
       <div className="flex items-center space-x-2 overflow-x-auto pb-2 scrollbar-none border-b border-slate-200">

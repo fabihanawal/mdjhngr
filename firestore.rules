@@ -25,9 +25,17 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        request.auth.token.email == 'rstsbd@gmail.com' ||
-        (request.auth.token.email_verified == true && request.auth.token.email == 'rstsbd@gmail.com') ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email_verified == true && (
+            request.auth.token.email in ['rstsbd@gmail.com', 'tayebkjl@gmail.com'] ||
+            (
+              exists(/databases/$(database)/documents/candidateProfile/main) &&
+              'authorizedEmails' in get(/databases/$(database)/documents/candidateProfile/main).data &&
+              request.auth.token.email in get(/databases/$(database)/documents/candidateProfile/main).data.authorizedEmails
+            )
+          )
+        )
       );
     }
 
@@ -48,10 +56,25 @@ service cloud.firestore {
       allow update, delete: if isValidId(reportId) && isAdmin();
     }
 
+    function isValidSlide(data) {
+      return data.keys().hasAll(['id', 'title', 'imageUrl']) &&
+             data.keys().hasOnly(['id', 'title', 'subtitle', 'description', 'imageUrl', 'badge', 'ctaText', 'ctaLink']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 500000 &&
+             (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 300)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+             (!('badge' in data) || (data.badge is string && data.badge.size() <= 100)) &&
+             (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 100)) &&
+             (!('ctaLink' in data) || (data.ctaLink is string && data.ctaLink.size() <= 300));
+    }
+
     // Hero slideshow items: Public read, Admin write
     match /slides/{slideId} {
       allow read: if true;
-      allow write: if isValidId(slideId) && isAdmin();
+      allow create: if isValidId(slideId) && isAdmin() && isValidSlide(incoming()) && incoming().id == slideId;
+      allow update: if isValidId(slideId) && isAdmin() && isValidSlide(incoming()) && incoming().id == slideId;
+      allow delete: if isValidId(slideId) && isAdmin();
     }
 
     // Citizen services (Education, Health, Jobs, Welfare): Public read, Admin write

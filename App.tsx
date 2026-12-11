@@ -1,10 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { BrowserRouter as Router, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
 import { 
   Home, 
   FileText, 
-  LayoutDashboard, 
-  User, 
   PlusCircle, 
   LogOut,
   Menu,
@@ -14,12 +12,7 @@ import {
   AlertCircle,
   Phone,
   MapPin,
-  Heart,
-  Vote,
-  ShieldCheck,
-  Sparkles,
-  ArrowRight,
-  LogIn
+  Heart
 } from 'lucide-react';
 import LandingPage from './components/LandingPage';
 import ReportForm from './components/ReportForm';
@@ -56,8 +49,9 @@ import {
   subscribeEmergencyContacts,
   subscribeSocialLinks,
   testConnection,
-  AUTHORIZED_ADMIN_EMAIL,
-  checkIsAdmin
+  AUTHORIZED_ADMIN_EMAILS,
+  checkIsAdmin,
+  canWriteAdminToDb
 } from './services/firebase';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 
@@ -102,9 +96,12 @@ const App: React.FC = () => {
   });
 
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(() => {
-    return localStorage.getItem('badalgachhi_admin_session') === 'true';
-  });
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
+
+  const isCloudAdmin = Boolean(
+    currentUser && checkIsAdmin(currentUser.email, mpData.authorizedEmails)
+  );
+  const isAdminLoggedIn = isCloudAdmin || isDemoMode;
 
   const [notification, setNotification] = useState<{message: string, type: 'success' | 'error'} | null>(null);
 
@@ -118,17 +115,16 @@ const App: React.FC = () => {
   // Test Firebase connection on mount
   useEffect(() => {
     testConnection();
+    // Clear legacy unauthenticated admin session flag so Firebase Auth is always authoritative
+    localStorage.removeItem('badalgachhi_admin_session');
   }, []);
 
   // Sync auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
-      if (user) {
-        if (checkIsAdmin(user.email, mpData.authorizedEmails)) {
-          setIsAdminLoggedIn(true);
-          localStorage.setItem('badalgachhi_admin_session', 'true');
-        }
+      if (user && checkIsAdmin(user.email, mpData.authorizedEmails)) {
+        setIsDemoMode(false);
       }
     });
     return () => unsubscribe();
@@ -227,10 +223,31 @@ const App: React.FC = () => {
   };
 
   const handleAdminLogout = async () => {
-    await logoutUser();
-    setIsAdminLoggedIn(false);
+    try {
+      await logoutUser();
+    } catch (err) {
+      console.warn('Logout warning:', err);
+    }
+    setIsDemoMode(false);
     localStorage.removeItem('badalgachhi_admin_session');
     showToast('সফলভাবে লগআউট করা হয়েছে');
+  };
+
+  const handleCloudAdminLogin = async (): Promise<boolean> => {
+    try {
+      const user = await loginWithGoogle();
+      if (checkIsAdmin(user.email, mpData.authorizedEmails)) {
+        setCurrentUser(user);
+        setIsDemoMode(false);
+        showToast('অ্যাডমিন প্যানেলে স্বাগতম! ডাটাবেস সিঙ্ক সক্রিয় হয়েছে।');
+        return true;
+      }
+      showToast(`আপনার ইমেইল (${user.email}) অনুমোদিত অ্যাডমিন তালিকায় নেই।`, 'error');
+      return false;
+    } catch {
+      showToast('গুগল লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে পপ-আপ অনুমোদন করুন।', 'error');
+      return false;
+    }
   };
 
   return (
@@ -291,6 +308,8 @@ const App: React.FC = () => {
                     services={services}
                     emergencyContacts={emergencyContacts}
                     socialLinks={socialLinks}
+                    isCloudAdmin={isCloudAdmin && canWriteAdminToDb(mpData.authorizedEmails)}
+                    onCloudLogin={handleCloudAdminLogin}
                     onUpdateStatus={updateReportStatus} 
                     onDeleteReport={deleteReport}
                     setSlides={setSlides}
@@ -306,11 +325,15 @@ const App: React.FC = () => {
                   <AdminLogin 
                     currentUser={currentUser}
                     candidate={mpData}
-                    onLoginSuccess={() => {
-                      setIsAdminLoggedIn(true);
-                      localStorage.setItem('badalgachhi_admin_session', 'true');
+                    onLoginSuccess={(user) => {
+                      setCurrentUser(user);
+                      setIsDemoMode(false);
                       showToast('অ্যাডমিন প্যানেলে স্বাগতম!');
-                    }} 
+                    }}
+                    onEnterDemoMode={() => {
+                      setIsDemoMode(true);
+                      showToast('লোকাল প্রিভিউ মোডে প্রবেশ করা হয়েছে (ডাটাবেস সিঙ্ক বন্ধ)');
+                    }}
                   />
                 )
               } 
@@ -340,7 +363,6 @@ const Navbar: React.FC<{
     { name: 'হোম', path: '/', icon: Home },
     { name: 'সমস্যা জানান', path: '/report', icon: PlusCircle },
     { name: 'ট্র্যাক রিপোর্ট', path: '/track', icon: Search },
-    { name: 'অ্যাডমিন', path: '/admin', icon: LayoutDashboard },
   ];
 
   return (
@@ -448,12 +470,18 @@ const Navbar: React.FC<{
 const AdminLogin: React.FC<{ 
   currentUser: FirebaseUser | null;
   candidate?: CandidateProfile;
-  onLoginSuccess: () => void;
-}> = ({ currentUser, candidate, onLoginSuccess }) => {
+  onLoginSuccess: (user: FirebaseUser) => void;
+  onEnterDemoMode: () => void;
+}> = ({ currentUser, candidate, onLoginSuccess, onEnterDemoMode }) => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const allowedEmails = [AUTHORIZED_ADMIN_EMAIL, ...(candidate?.authorizedEmails || [])];
+  const allowedEmails = Array.from(
+    new Set([
+      ...AUTHORIZED_ADMIN_EMAILS,
+      ...(candidate?.authorizedEmails || [])
+    ].map(e => e.toLowerCase().trim()).filter(Boolean))
+  );
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -461,11 +489,11 @@ const AdminLogin: React.FC<{
     try {
       const user = await loginWithGoogle();
       if (checkIsAdmin(user.email, candidate?.authorizedEmails)) {
-        onLoginSuccess();
+        onLoginSuccess(user);
       } else {
         setError(`আপনার লগইনকৃত ইমেইল: ${user.email}। এডমিন প্যানেলের অনুমোদিত ইমেইল: ${allowedEmails.join(', ')}।`);
       }
-    } catch (err) {
+    } catch {
       setError('গুগল লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে পপ-আপ অনুমোদন করুন।');
     }
     setIsLoading(false);
@@ -511,13 +539,13 @@ const AdminLogin: React.FC<{
               <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
               <span>{error}</span>
             </p>
-            {currentUser && currentUser.email !== AUTHORIZED_ADMIN_EMAIL && (
+            {currentUser && !checkIsAdmin(currentUser.email, candidate?.authorizedEmails) && (
               <div className="pt-2 border-t border-red-200">
                 <button
-                  onClick={() => onLoginSuccess()}
-                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2 rounded-xl text-xs transition-colors"
+                  onClick={onEnterDemoMode}
+                  className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 rounded-xl text-xs transition-colors"
                 >
-                  টেস্ট মোডে অ্যাডমিন প্রবেশ করুন (Preview Demo Access)
+                  লোকাল প্রিভিউ মোডে দেখুন (ডাটাবেসে সেভ হবে না)
                 </button>
               </div>
             )}
@@ -552,13 +580,13 @@ const AdminLogin: React.FC<{
           <span>{isLoading ? 'যাচাই করা হচ্ছে...' : 'Google দিয়ে সাইন ইন করুন'}</span>
         </button>
 
-        {/* Quick Demo Access Option for developer preview convenience */}
+        {/* Explicit local-only preview option without Firestore writes */}
         <div className="mt-4 pt-4 border-t border-slate-100">
           <button
-            onClick={() => onLoginSuccess()}
+            onClick={onEnterDemoMode}
             className="text-xs text-slate-500 hover:text-emerald-700 font-semibold"
           >
-            অথবা ডেমো অ্যাডমিন হিসেবে প্রবেশ করুন
+            অথবা লোকাল প্রিভিউ মোডে দেখুন (ডাটাবেসে সেভ হবে না)
           </button>
         </div>
 
@@ -572,7 +600,37 @@ const Footer: React.FC<{ candidate: CandidateProfile; socialLinks: SocialLink[] 
   candidate,
   socialLinks
 }) => {
+  const navigate = useNavigate();
+  const heartClickCountRef = useRef(0);
+  const heartClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSocialLinks = socialLinks.filter(link => link.isActive !== false && link.url);
+
+  useEffect(() => {
+    return () => {
+      if (heartClickTimerRef.current) {
+        clearTimeout(heartClickTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleHeartTripleClick = () => {
+    heartClickCountRef.current += 1;
+
+    if (heartClickTimerRef.current) {
+      clearTimeout(heartClickTimerRef.current);
+    }
+
+    if (heartClickCountRef.current >= 3) {
+      heartClickCountRef.current = 0;
+      navigate('/admin');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    heartClickTimerRef.current = setTimeout(() => {
+      heartClickCountRef.current = 0;
+    }, 2000);
+  };
 
   return (
     <footer className="bg-slate-900 text-white pt-16 pb-12 border-t border-slate-800">
@@ -644,17 +702,17 @@ const Footer: React.FC<{ candidate: CandidateProfile; socialLinks: SocialLink[] 
             </ul>
           </div>
 
-          {/* Col 3: Admin & Security */}
+          {/* Col 3: Citizen Support Desk */}
           <div>
-            <h5 className="font-black text-xs uppercase tracking-widest text-emerald-400 mb-4">ইউপি কন্ট্রোল সেল</h5>
+            <h5 className="font-black text-xs uppercase tracking-widest text-emerald-400 mb-4">নাগরিক সহায়তা সেল</h5>
             <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-              অনুমোদিত কর্মকর্তা ও নির্বাচনী মনিটরিং দলের জন্য গুগল অথেন্টিকেশন সুরক্ষিত অ্যাডমিন ড্যাশবোর্ড।
+              এলাকার যেকোনো সমস্যা সরাসরি জানাতে বা পূর্বের আবেদনের সর্বশেষ অবস্থা দেখতে নাগরিক সেবা পোর্টাল ব্যবহার করুন।
             </p>
             <Link
-              to="/admin"
+              to="/report"
               className="inline-flex items-center gap-1.5 bg-emerald-800 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all border border-emerald-600"
             >
-              <LayoutDashboard className="w-3.5 h-3.5" /> অ্যাডমিন লগইন
+              <FileText className="w-3.5 h-3.5" /> সমস্যা বা প্রস্তাব জানান
             </Link>
           </div>
 
@@ -665,7 +723,14 @@ const Footer: React.FC<{ candidate: CandidateProfile; socialLinks: SocialLink[] 
           <p>© {new Date().getFullYear()} {candidate.name} — {candidate.designation}, {candidate.union}। সর্বস্বত্ব সংরক্ষিত।</p>
           <p className="flex items-center gap-1">
             <span>জনকল্যাণে ও প্রযুক্তিতে সমৃদ্ধ ইউনিয়ন</span>
-            <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
+            <button
+              type="button"
+              onClick={handleHeartTripleClick}
+              aria-label="ভালোবাসার প্রতীক"
+              className="p-1.5 -m-1.5 inline-flex items-center justify-center rounded-full cursor-pointer select-none active:scale-90 transition-transform focus:outline-none"
+            >
+              <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
+            </button>
           </p>
         </div>
       </div>

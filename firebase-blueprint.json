@@ -79,11 +79,14 @@
       "description": "Campaign hero banner slideshow item",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
         "description": { "type": "string", "maxLength": 1000 },
         "imageUrl": { "type": "string", "maxLength": 500000 },
-        "badge": { "type": "string", "maxLength": 100 }
+        "badge": { "type": "string", "maxLength": 100 },
+        "ctaText": { "type": "string", "maxLength": 100 },
+        "ctaLink": { "type": "string", "maxLength": 300 }
       },
       "required": ["id", "title", "imageUrl"]
     },
