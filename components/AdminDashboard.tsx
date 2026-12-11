@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   BarChart, 
   List, 
@@ -24,6 +24,7 @@ import {
   Layers,
   MapPin,
   Phone,
+  Mail,
   ExternalLink,
   ShieldAlert,
   GraduationCap,
@@ -51,6 +52,7 @@ import {
   ReportStatus, 
   Slide, 
   CandidateProfile, 
+  FooterExtraLine,
   NewsItem, 
   ServiceContent, 
   ServiceCategory,
@@ -191,10 +193,28 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     isActive: true
   });
 
-  // Candidate Profile Temp State (Full Customizability)
+  // Candidate Profile & Footer Manager Temp State
   const [profileForm, setProfileForm] = useState<CandidateProfile>(mpData);
   const [wardsString, setWardsString] = useState<string>((mpData.wards || WARDS_LIST).join(', '));
   const [emailsString, setEmailsString] = useState<string>((mpData.authorizedEmails || ['rstsbd@gmail.com']).join(', '));
+  const [footerPhotoMode, setFooterPhotoMode] = useState<'url' | 'upload'>('url');
+  const [isProcessingFooterPhoto, setIsProcessingFooterPhoto] = useState(false);
+  const [editingFooterLineId, setEditingFooterLineId] = useState<string | null>(null);
+  const [footerLineForm, setFooterLineForm] = useState<{
+    icon: 'map' | 'phone' | 'mail' | 'info';
+    text: string;
+    isActive: boolean;
+  }>({
+    icon: 'info',
+    text: '',
+    isActive: true
+  });
+
+  useEffect(() => {
+    setProfileForm(mpData);
+    setWardsString((mpData.wards || WARDS_LIST).join(', '));
+    setEmailsString((mpData.authorizedEmails || ['rstsbd@gmail.com']).join(', '));
+  }, [mpData]);
 
   // Stats calculation
   const stats = useMemo(() => ({
@@ -784,6 +804,128 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showToast('ডিফল্ট সোশ্যাল মিডিয়া লিংকসমূহ লোড করা হয়েছে');
   };
 
+  const persistProfileWithToast = async (nextProfile: CandidateProfile, cloudMessage: string) => {
+    setProfileForm(nextProfile);
+    setMpData(nextProfile);
+    if (hasCloudWriteAccess) {
+      try {
+        await saveCandidateProfileToDb(nextProfile);
+      } catch (err) {
+        console.warn('Firestore profile sync error:', err);
+        showToast('ডাটাবেসে সেভ করতে সমস্যা হয়েছে — পুনরায় Google অ্যাডমিন লগইন যাচাই করুন', 'error');
+        return false;
+      }
+    }
+    showToast(
+      hasCloudWriteAccess
+        ? cloudMessage
+        : 'লোকাল প্রিভিউতে সংরক্ষিত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
+    );
+    return true;
+  };
+
+  const handleFooterPhotoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setIsProcessingFooterPhoto(true);
+    try {
+      const optimizedDataUrl = await compressSlideImageFile(file);
+      setProfileForm(prev => ({ ...prev, image: optimizedDataUrl, footerShowImage: true }));
+      setFooterPhotoMode('upload');
+      showToast('প্রার্থীর ছবি প্রস্তুত হয়েছে — সংরক্ষণ করতে সেভ বাটনে চাপ দিন');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ছবি আপলোড করা যায়নি';
+      showToast(msg, 'error');
+    } finally {
+      setIsProcessingFooterPhoto(false);
+    }
+  };
+
+  const handleSaveFooterMain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updatedProfile: CandidateProfile = {
+      ...mpData,
+      ...profileForm,
+      name: profileForm.name.trim(),
+      designation: profileForm.designation.trim(),
+      union: profileForm.union.trim(),
+      slogan: profileForm.slogan.trim(),
+      sloganSecondary: profileForm.sloganSecondary?.trim() || '',
+      officeAddress: profileForm.officeAddress.trim(),
+      phone: profileForm.phone.trim(),
+      image: profileForm.image.trim(),
+      footerSocialHeading: profileForm.footerSocialHeading?.trim() || 'সামাজিক যোগাযোগ মাধ্যম'
+    };
+    await persistProfileWithToast(updatedProfile, 'ফুটারের পরিচিতি, ঠিকানা ও হটলাইন তথ্য আপডেট হয়েছে');
+  };
+
+  const handleSaveFooterExtraLine = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedText = footerLineForm.text.trim();
+    if (!trimmedText) {
+      return showToast('অতিরিক্ত ফুটার তথ্যের লেখা প্রদান করুন', 'error');
+    }
+
+    const lineId = editingFooterLineId || `fline-${Date.now()}`;
+    const newLine: FooterExtraLine = {
+      id: lineId,
+      icon: footerLineForm.icon,
+      text: trimmedText.slice(0, 200),
+      isActive: footerLineForm.isActive
+    };
+
+    const existingLines = profileForm.footerExtraLines || [];
+    const nextLines = existingLines.some(l => l.id === lineId)
+      ? existingLines.map(l => l.id === lineId ? newLine : l)
+      : [...existingLines, newLine];
+
+    const updatedProfile: CandidateProfile = {
+      ...mpData,
+      ...profileForm,
+      footerExtraLines: nextLines
+    };
+
+    const wasEditing = Boolean(editingFooterLineId);
+    setEditingFooterLineId(null);
+    setFooterLineForm({ icon: 'info', text: '', isActive: true });
+
+    await persistProfileWithToast(
+      updatedProfile,
+      wasEditing ? 'ফুটারের তথ্য আপডেট করা হয়েছে' : 'ফুটারে নতুন তথ্য সংযুক্ত করা হয়েছে'
+    );
+  };
+
+  const handleToggleFooterExtraLine = async (line: FooterExtraLine) => {
+    const existingLines = profileForm.footerExtraLines || [];
+    const nextLines = existingLines.map(item =>
+      item.id === line.id ? { ...item, isActive: item.isActive === false } : item
+    );
+    const updatedProfile: CandidateProfile = {
+      ...mpData,
+      ...profileForm,
+      footerExtraLines: nextLines
+    };
+    await persistProfileWithToast(
+      updatedProfile,
+      line.isActive === false ? 'তথ্যটি ফুটারে দৃশ্যমান করা হয়েছে' : 'তথ্যটি ফুটার থেকে লুকানো হয়েছে'
+    );
+  };
+
+  const handleDeleteFooterExtraLine = async (id: string) => {
+    if (!window.confirm('ফুটারের এই অতিরিক্ত তথ্যটি মুছে ফেলতে চান?')) return;
+    const existingLines = profileForm.footerExtraLines || [];
+    const nextLines = existingLines.filter(item => item.id !== id);
+    if (editingFooterLineId === id) {
+      setEditingFooterLineId(null);
+      setFooterLineForm({ icon: 'info', text: '', isActive: true });
+    }
+    const updatedProfile: CandidateProfile = {
+      ...mpData,
+      ...profileForm,
+      footerExtraLines: nextLines
+    };
+    await persistProfileWithToast(updatedProfile, 'ফুটারের তথ্যটি মুছে ফেলা হয়েছে');
+  };
+
   // PROFILE SAVE (Multi-Candidate White-Label Setup)
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -806,19 +948,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
       authorizedEmails: parsedEmails.length > 0 ? parsedEmails : ['rstsbd@gmail.com']
     };
 
-    setMpData(updatedProfile);
-    if (hasCloudWriteAccess) {
-      try {
-        await saveCandidateProfileToDb(updatedProfile);
-      } catch (e) {
-        console.warn('Firestore profile sync error:', e);
-      }
-    }
-    showToast(
-      hasCloudWriteAccess
-        ? 'প্রার্থীর তথ্য, এলাকা ও ইশতেহার সফলভাবে সংরক্ষিত হয়েছে'
-        : 'লোকাল প্রিভিউতে সংরক্ষিত হয়েছে (ডাটাবেসে সেভ করতে Google লগইন করুন)'
-    );
+    await persistProfileWithToast(updatedProfile, 'প্রার্থীর তথ্য, এলাকা ও ইশতেহার সফলভাবে সংরক্ষিত হয়েছে');
   };
 
   // Template loader for showing clients / new candidates
@@ -1022,7 +1152,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }`}
         >
           <Share2 className="w-4 h-4" />
-          <span>সোশ্যাল মিডিয়া ({socialLinks.length})</span>
+          <span>ফুটার ও সোশ্যাল মিডিয়া ({socialLinks.length})</span>
         </button>
       </div>
 
@@ -1455,7 +1585,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
                   নির্বাচনী প্রধান কার্যালয়ের ঠিকানা
@@ -1464,6 +1594,19 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="text"
                   value={profileForm.officeAddress}
                   onChange={(e) => setProfileForm({ ...profileForm, officeAddress: e.target.value })}
+                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  হটলাইন ফোন নম্বর
+                </label>
+                <input
+                  type="text"
+                  placeholder="যেমন: ০১৭১১-XXXXXX"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
                   className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
                 />
               </div>
@@ -2255,249 +2398,777 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* TAB 7: SOCIAL MEDIA LINKS MANAGER */}
+      {/* TAB 7: FOOTER IDENTITY, CONTACT, CUSTOM LINES & SOCIAL MEDIA MANAGER */}
       {activeTab === 'social' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-5">
-            <form onSubmit={handleSaveSocial} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b pb-3">
-                <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
-                  <Share2 className="w-5 h-5 text-emerald-700" />
-                  <span>{editingSocialId ? 'সোশ্যাল মিডিয়া সম্পাদনা' : 'নতুন সোশ্যাল মিডিয়া যুক্ত করুন'}</span>
-                </h3>
-                {editingSocialId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingSocialId(null);
-                      setSocialForm({
-                        platform: 'Facebook',
-                        label: SOCIAL_PLATFORM_META.Facebook.defaultLabel,
-                        url: '',
-                        isActive: true
-                      });
-                    }}
-                    className="text-xs font-bold text-red-600 hover:underline"
-                  >
-                    বাতিল
-                  </button>
-                )}
-              </div>
+        <div className="space-y-8">
+          {/* FULL LIVE FOOTER COLUMN 1 PREVIEW */}
+          <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-3xl border border-slate-800 shadow-lg space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+              <span className="text-[11px] font-black uppercase tracking-widest text-emerald-400">
+                ফুটার লাইভ প্রিভিউ (পোর্টালের নিচের অংশ যেমন দেখাবে)
+              </span>
+              <span className="text-[11px] text-slate-400 font-semibold">
+                {socialLinks.filter(l => l.isActive !== false && l.url).length}টি সক্রিয় সোশ্যাল লিংক • {(profileForm.footerExtraLines || []).filter(l => l.isActive !== false && l.text?.trim()).length}টি অতিরিক্ত তথ্য
+              </span>
+            </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">প্ল্যাটফর্ম নির্বাচন করুন</label>
-                <select
-                  value={socialForm.platform || 'Facebook'}
-                  onChange={(e) => {
-                    const nextPlatform = e.target.value as SocialPlatform;
-                    const prevDefault = SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.defaultLabel;
-                    const nextDefault = SOCIAL_PLATFORM_META[nextPlatform]?.defaultLabel || '';
-                    const shouldAutoLabel = !socialForm.label || socialForm.label === prevDefault;
-                    setSocialForm({
-                      ...socialForm,
-                      platform: nextPlatform,
-                      label: shouldAutoLabel ? nextDefault : socialForm.label
-                    });
-                  }}
-                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:border-emerald-600"
-                >
-                  {(Object.keys(SOCIAL_PLATFORM_META) as SocialPlatform[]).map((platformKey) => (
-                    <option key={platformKey} value={platformKey}>
-                      {SOCIAL_PLATFORM_META[platformKey].nameBn}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="space-y-5 max-w-2xl">
+              {( (profileForm.footerShowImage !== false && profileForm.image?.trim()) || profileForm.name?.trim() || profileForm.designation?.trim() || profileForm.union?.trim() ) && (
+                <div className="flex items-center space-x-3">
+                  {profileForm.footerShowImage !== false && profileForm.image?.trim() && (
+                    <img
+                      src={profileForm.image.trim()}
+                      alt={profileForm.name || 'প্রার্থী'}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-xl object-cover border-2 border-emerald-500 shrink-0"
+                    />
+                  )}
+                  <div>
+                    {profileForm.name?.trim() && (
+                      <h4 className="font-black text-xl text-white">{profileForm.name}</h4>
+                    )}
+                    {(profileForm.designation?.trim() || profileForm.union?.trim()) && (
+                      <p className="text-xs text-emerald-400 font-bold">
+                        {[profileForm.designation?.trim(), profileForm.union?.trim()].filter(Boolean).join(' • ')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">প্রদর্শিত নাম / লেবেল (Label)</label>
-                <input
-                  type="text"
-                  maxLength={100}
-                  value={socialForm.label || ''}
-                  onChange={(e) => setSocialForm({ ...socialForm, label: e.target.value })}
-                  placeholder={SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.defaultLabel}
-                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">প্রোফাইল / পেজ লিংক (URL) *</label>
-                <input
-                  type="text"
-                  maxLength={500}
-                  value={socialForm.url || ''}
-                  onChange={(e) => setSocialForm({ ...socialForm, url: e.target.value })}
-                  placeholder={SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.placeholderUrl}
-                  className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono font-semibold outline-none focus:border-emerald-600"
-                />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  সম্পূর্ণ লিংক দিন (যেমন: https://facebook.com/...)। http/https না দিলে স্বয়ংক্রিয়ভাবে https:// যুক্ত হবে।
+              {profileForm.footerShowSlogan !== false && (profileForm.slogan?.trim() || profileForm.sloganSecondary?.trim()) && (
+                <p className="text-slate-400 text-sm leading-relaxed max-w-md">
+                  &ldquo;{[profileForm.slogan?.trim(), profileForm.sloganSecondary?.trim()].filter(Boolean).join(' — ')}&rdquo;
                 </p>
-              </div>
+              )}
 
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={socialForm.isActive !== false}
-                  onChange={(e) => setSocialForm({ ...socialForm, isActive: e.target.checked })}
-                  className="w-4 h-4 accent-emerald-600 rounded"
-                />
-                <span className="text-xs font-bold text-slate-700">পোর্টালের ফুটারে প্রদর্শন করুন (সক্রিয়)</span>
-              </label>
+              {(
+                (profileForm.footerShowAddress !== false && Boolean(profileForm.officeAddress?.trim())) ||
+                (profileForm.footerShowHotline !== false && Boolean(profileForm.phone?.trim())) ||
+                (profileForm.footerExtraLines || []).some(l => l.isActive !== false && l.text?.trim())
+              ) && (
+                <div className="text-xs text-slate-400 space-y-1.5">
+                  {profileForm.footerShowAddress !== false && profileForm.officeAddress?.trim() && (
+                    <p className="flex items-start gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{profileForm.officeAddress.trim()}</span>
+                    </p>
+                  )}
+                  {profileForm.footerShowHotline !== false && profileForm.phone?.trim() && (
+                    <p className="flex items-start gap-1.5">
+                      <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>হটলাইন: {profileForm.phone.trim()}</span>
+                    </p>
+                  )}
+                  {(profileForm.footerExtraLines || [])
+                    .filter(l => l.isActive !== false && l.text?.trim())
+                    .map((line) => (
+                      <p key={line.id} className="flex items-start gap-1.5">
+                        {line.icon === 'map' && <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                        {line.icon === 'phone' && <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                        {line.icon === 'mail' && <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                        {(!line.icon || line.icon === 'info') && <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                        <span>{line.text.trim()}</span>
+                      </p>
+                    ))}
+                </div>
+              )}
 
-              <button
-                type="submit"
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm"
-              >
-                <Save className="w-4 h-4" />
-                <span>{editingSocialId ? 'লিংক আপডেট করুন' : 'ফুটারে সংযুক্ত করুন'}</span>
-              </button>
-            </form>
+              {profileForm.footerShowSocial !== false && socialLinks.filter(l => l.isActive !== false && l.url).length > 0 && (
+                <div className="pt-1">
+                  <h5 className="font-black text-[11px] uppercase tracking-widest text-emerald-400 mb-3">
+                    {profileForm.footerSocialHeading?.trim() || 'সামাজিক যোগাযোগ মাধ্যম'}
+                  </h5>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {socialLinks
+                      .filter(l => l.isActive !== false && l.url)
+                      .map((link) => {
+                        const meta = SOCIAL_PLATFORM_META[link.platform] || SOCIAL_PLATFORM_META.Website;
+                        return (
+                          <a
+                            key={link.id}
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition-all ${meta.footerHoverClass}`}
+                          >
+                            <SocialPlatformIcon platform={link.platform} className="w-4 h-4 shrink-0" />
+                            <span>{link.label || meta.defaultLabel}</span>
+                          </a>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="lg:col-span-7 space-y-5">
-            {/* Live Footer Preview */}
-            <div className="bg-slate-900 text-white p-5 rounded-3xl border border-slate-800 shadow-sm space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-black uppercase tracking-widest text-emerald-400">
-                  ফুটার লাইভ প্রিভিউ (সক্রিয় লিংকসমূহ)
-                </span>
-                <span className="text-[11px] text-slate-400 font-semibold">
-                  {socialLinks.filter(l => l.isActive !== false && l.url).length}টি সক্রিয়
-                </span>
-              </div>
-              {socialLinks.filter(l => l.isActive !== false && l.url).length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {socialLinks
-                    .filter(l => l.isActive !== false && l.url)
-                    .map((link) => {
-                      const meta = SOCIAL_PLATFORM_META[link.platform] || SOCIAL_PLATFORM_META.Website;
-                      return (
-                        <a
-                          key={link.id}
-                          href={link.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition-all ${meta.footerHoverClass}`}
-                        >
-                          <SocialPlatformIcon platform={link.platform} className="w-4 h-4 shrink-0" />
-                          <span>{link.label || meta.defaultLabel}</span>
-                        </a>
-                      );
-                    })}
+          {/* TWO-COLUMN EDITOR GRID */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            {/* LEFT: FOOTER IDENTITY, SLOGAN, ADDRESS, HOTLINE & EXTRA LINES */}
+            <div className="lg:col-span-6 space-y-6">
+              {/* SECTION 1: MAIN FOOTER PROFILE, SLOGANS, ADDRESS & HOTLINE */}
+              <form onSubmit={handleSaveFooterMain} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-5">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <div>
+                    <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
+                      <Sliders className="w-5 h-5 text-emerald-700" />
+                      <span>ফুটার পরিচিতি, স্লোগান, ঠিকানা ও হটলাইন</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      ফুটারের প্রতিটি অংশ এখানে সম্পাদনা, লুকানো বা মুছে ফেলতে পারেন
+                    </p>
+                  </div>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-400">
-                  বর্তমানে কোনো সক্রিয় সোশ্যাল লিংক নেই। ফুটারে দেখাতে বাম পাশের ফর্ম থেকে লিংক যোগ বা সক্রিয় করুন।
-                </p>
-              )}
-            </div>
 
-            <div className="flex items-center justify-between">
-              <h3 className="font-black text-slate-900 text-lg">
-                সংরক্ষিত সোশ্যাল মিডিয়া তালিকা ({socialLinks.length})
-              </h3>
-              {socialLinks.length === 0 && (
-                <button
-                  type="button"
-                  onClick={handleRestoreDefaultSocials}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-xl border border-emerald-200 transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> ডিফল্ট লিংক লোড করুন
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              {socialLinks.map((item) => {
-                const meta = SOCIAL_PLATFORM_META[item.platform] || SOCIAL_PLATFORM_META.Website;
-                const isVisible = item.isActive !== false;
-                return (
-                  <div
-                    key={item.id}
-                    className={`bg-white p-4 rounded-2xl border shadow-sm flex items-center justify-between gap-4 transition-opacity ${
-                      isVisible ? 'border-slate-200' : 'border-slate-200 bg-slate-50/70 opacity-75'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${meta.badgeClass}`}>
-                        <SocialPlatformIcon platform={item.platform} className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-black text-slate-900 text-sm truncate">
-                            {item.label || meta.defaultLabel}
-                          </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                            {item.platform}
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              isVisible
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-200 text-slate-600'
-                            }`}
-                          >
-                            {isVisible ? 'ফুটারে দৃশ্যমান' : 'লুকানো'}
-                          </span>
-                        </div>
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs font-mono text-emerald-700 hover:underline inline-flex items-center gap-1 truncate max-w-full mt-0.5"
+                {/* Candidate Photo URL / Upload + Show/Remove */}
+                <div className="space-y-2.5 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-black text-slate-700">প্রার্থীর ছবি (ফুটার ও পরিচিতি)</label>
+                    <div className="flex items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={profileForm.footerShowImage !== false}
+                          onChange={(e) => setProfileForm({ ...profileForm, footerShowImage: e.target.checked })}
+                          className="w-4 h-4 accent-emerald-600 rounded"
+                        />
+                        <span>প্রদর্শন করুন</span>
+                      </label>
+                      {profileForm.image && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileForm({ ...profileForm, image: '', footerShowImage: false })}
+                          className="text-[11px] font-bold text-red-600 hover:underline flex items-center gap-1"
                         >
-                          <span className="truncate">{item.url}</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSocialActive(item)}
-                        title={isVisible ? 'ফুটার থেকে লুকান' : 'ফুটারে প্রদর্শন করুন'}
-                        className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
-                      >
-                        {isVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSocialId(item.id);
-                          setSocialForm({
-                            platform: item.platform,
-                            label: item.label,
-                            url: item.url,
-                            isActive: item.isActive !== false
-                          });
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        title="সম্পাদনা করুন"
-                        className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
-                      >
-                        <Edit className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSocial(item.id)}
-                        title="মুছে ফেলুন"
-                        className="p-2 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                          <Trash2 className="w-3 h-3" /> মুছুন
+                        </button>
+                      )}
                     </div>
                   </div>
-                );
-              })}
 
-              {socialLinks.length === 0 && (
-                <div className="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-500">
-                  কোনো সোশ্যাল মিডিয়া লিংক যুক্ত করা নেই।
+                  <div className="grid grid-cols-2 gap-1.5 bg-slate-200/70 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setFooterPhotoMode('url')}
+                      className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all ${
+                        footerPhotoMode === 'url'
+                          ? 'bg-white text-emerald-800 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" /> ছবির URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFooterPhotoMode('upload')}
+                      className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all ${
+                        footerPhotoMode === 'upload'
+                          ? 'bg-white text-emerald-800 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Upload className="w-3.5 h-3.5" /> ডিভাইস আপলোড
+                    </button>
+                  </div>
+
+                  {footerPhotoMode === 'url' ? (
+                    <input
+                      type="text"
+                      placeholder="/assets/... অথবা https://..."
+                      value={profileForm.image?.startsWith('data:image/') ? '' : (profileForm.image || '')}
+                      onChange={(e) => setProfileForm({ ...profileForm, image: e.target.value, footerShowImage: true })}
+                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono font-semibold outline-none focus:border-emerald-600"
+                    />
+                  ) : (
+                    <label className="flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-dashed border-emerald-300 bg-white hover:bg-emerald-50 cursor-pointer text-xs font-bold text-emerald-900 transition-colors">
+                      {isProcessingFooterPhoto ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Upload className="w-4 h-4" />
+                      )}
+                      <span>{isProcessingFooterPhoto ? 'ছবি প্রস্তুত হচ্ছে...' : 'ডিভাইস থেকে ছবি নির্বাচন করুন'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={isProcessingFooterPhoto}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          void handleFooterPhotoUpload(file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
-              )}
+
+                {/* Candidate Name, Designation, Union */}
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-slate-700">প্রার্থীর নাম</label>
+                      {profileForm.name && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileForm({ ...profileForm, name: '' })}
+                          className="text-[11px] font-bold text-slate-400 hover:text-red-600"
+                        >
+                          মুছুন
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={profileForm.name}
+                      onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                      placeholder="যেমন: মুহাম্মদ জাহাঙ্গীর আলম"
+                      className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-bold text-slate-700">পদবী</label>
+                        {profileForm.designation && (
+                          <button
+                            type="button"
+                            onClick={() => setProfileForm({ ...profileForm, designation: '' })}
+                            className="text-[11px] font-bold text-slate-400 hover:text-red-600"
+                          >
+                            মুছুন
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={profileForm.designation}
+                        onChange={(e) => setProfileForm({ ...profileForm, designation: e.target.value })}
+                        placeholder="চেয়ারম্যান পদপ্রার্থী"
+                        className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-bold text-slate-700">ইউনিয়ন / এলাকা</label>
+                        {profileForm.union && (
+                          <button
+                            type="button"
+                            onClick={() => setProfileForm({ ...profileForm, union: '' })}
+                            className="text-[11px] font-bold text-slate-400 hover:text-red-600"
+                          >
+                            মুছুন
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={profileForm.union}
+                        onChange={(e) => setProfileForm({ ...profileForm, union: e.target.value })}
+                        placeholder="১ নং বদলগাছী ইউনিয়ন পরিষদ"
+                        className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Slogans */}
+                <div className="space-y-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-700">ফুটার স্লোগান</span>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={profileForm.footerShowSlogan !== false}
+                        onChange={(e) => setProfileForm({ ...profileForm, footerShowSlogan: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-600 rounded"
+                      />
+                      <span>ফুটারে দেখান</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-slate-600">প্রধান স্লোগান</label>
+                      {profileForm.slogan && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileForm({ ...profileForm, slogan: '' })}
+                          className="text-[11px] font-bold text-red-600 hover:underline"
+                        >
+                          মুছুন
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={profileForm.slogan}
+                      onChange={(e) => setProfileForm({ ...profileForm, slogan: e.target.value })}
+                      placeholder="সুখে দুঃখে যাকে পাই..."
+                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-slate-600">দ্বিতীয় স্লোগান (ঐচ্ছিক)</label>
+                      {profileForm.sloganSecondary && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileForm({ ...profileForm, sloganSecondary: '' })}
+                          className="text-[11px] font-bold text-red-600 hover:underline"
+                        >
+                          মুছুন
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={profileForm.sloganSecondary || ''}
+                      onChange={(e) => setProfileForm({ ...profileForm, sloganSecondary: e.target.value })}
+                      placeholder="চলো একসাথে গড়ি বদলগাছী ইউনিয়ন"
+                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                {/* Office Address & Hotline */}
+                <div className="space-y-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-700" /> নির্বাচনী কার্যালয়ের ঠিকানা
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={profileForm.footerShowAddress !== false}
+                            onChange={(e) => setProfileForm({ ...profileForm, footerShowAddress: e.target.checked })}
+                            className="w-3.5 h-3.5 accent-emerald-600 rounded"
+                          />
+                          <span>দেখান</span>
+                        </label>
+                        {profileForm.officeAddress && (
+                          <button
+                            type="button"
+                            onClick={() => setProfileForm({ ...profileForm, officeAddress: '' })}
+                            className="text-[11px] font-bold text-red-600 hover:underline"
+                          >
+                            মুছুন
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={profileForm.officeAddress}
+                      onChange={(e) => setProfileForm({ ...profileForm, officeAddress: e.target.value })}
+                      placeholder="নির্বাচনী প্রধান কার্যালয়: ..."
+                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                        <Phone className="w-3.5 h-3.5 text-emerald-700" /> হটলাইন নম্বর
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={profileForm.footerShowHotline !== false}
+                            onChange={(e) => setProfileForm({ ...profileForm, footerShowHotline: e.target.checked })}
+                            className="w-3.5 h-3.5 accent-emerald-600 rounded"
+                          />
+                          <span>দেখান</span>
+                        </label>
+                        {profileForm.phone && (
+                          <button
+                            type="button"
+                            onClick={() => setProfileForm({ ...profileForm, phone: '' })}
+                            className="text-[11px] font-bold text-red-600 hover:underline"
+                          >
+                            মুছুন
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={profileForm.phone}
+                      onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                      placeholder="০১৭১১-XXXXXX"
+                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-bold text-slate-700">সোশ্যাল সেকশন শিরোনাম</label>
+                      <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={profileForm.footerShowSocial !== false}
+                          onChange={(e) => setProfileForm({ ...profileForm, footerShowSocial: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-emerald-600 rounded"
+                        />
+                        <span>ফুটারে সোশ্যাল অংশ দেখান</span>
+                      </label>
+                    </div>
+                    <input
+                      type="text"
+                      value={profileForm.footerSocialHeading ?? 'সামাজিক যোগাযোগ মাধ্যম'}
+                      onChange={(e) => setProfileForm({ ...profileForm, footerSocialHeading: e.target.value })}
+                      placeholder="সামাজিক যোগাযোগ মাধ্যম"
+                      className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>ফুটার পরিচিতি ও যোগাযোগ সেভ করুন</span>
+                </button>
+              </form>
+
+              {/* SECTION 2: EXTRA FOOTER INFO LINES (ADD / EDIT / HIDE / DELETE) */}
+              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <div>
+                    <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                      <Plus className="w-4 h-4 text-emerald-700" />
+                      <span>ফুটারে অতিরিক্ত তথ্য (সংযোজন / সম্পাদন / বিয়োজন)</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      শাখা অফিস, বিকল্প হটলাইন, ইমেইল বা নির্বাচনী প্রতীকের মতো বাড়তি লাইন যোগ করুন
+                    </p>
+                  </div>
+                  {editingFooterLineId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingFooterLineId(null);
+                        setFooterLineForm({ icon: 'info', text: '', isActive: true });
+                      }}
+                      className="text-xs font-bold text-red-600 hover:underline shrink-0"
+                    >
+                      বাতিল
+                    </button>
+                  )}
+                </div>
+
+                <form onSubmit={handleSaveFooterExtraLine} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <select
+                      value={footerLineForm.icon}
+                      onChange={(e) => setFooterLineForm({ ...footerLineForm, icon: e.target.value as 'map' | 'phone' | 'mail' | 'info' })}
+                      className="p-2.5 rounded-xl border border-slate-200 text-xs font-bold outline-none focus:border-emerald-600"
+                    >
+                      <option value="info">সাধারণ তথ্য</option>
+                      <option value="phone">অতিরিক্ত ফোন / হটলাইন</option>
+                      <option value="map">অতিরিক্ত ঠিকানা / অফিস</option>
+                      <option value="mail">ইমেইল ঠিকানা</option>
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={footerLineForm.text}
+                      onChange={(e) => setFooterLineForm({ ...footerLineForm, text: e.target.value })}
+                      placeholder="যেমন: জরুরি হেল্পলাইন ২: ০১৮XX-XXXXXX অথবা ইমেইল"
+                      className="sm:col-span-2 p-2.5 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={footerLineForm.isActive}
+                        onChange={(e) => setFooterLineForm({ ...footerLineForm, isActive: e.target.checked })}
+                        className="w-4 h-4 accent-emerald-600 rounded"
+                      />
+                      <span>ফুটারে প্রদর্শন করুন</span>
+                    </label>
+                    <button
+                      type="submit"
+                      className="bg-slate-900 hover:bg-slate-800 text-white font-black px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{editingFooterLineId ? 'তথ্য আপডেট করুন' : 'ফুটারে যোগ করুন'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {(profileForm.footerExtraLines || []).length > 0 && (
+                  <div className="space-y-2 pt-2 border-t">
+                    {(profileForm.footerExtraLines || []).map((line) => {
+                      const isLineVisible = line.isActive !== false;
+                      return (
+                        <div
+                          key={line.id}
+                          className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
+                            isLineVisible ? 'bg-slate-50 border-slate-200' : 'bg-slate-100/70 border-slate-200 opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {line.icon === 'map' && <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />}
+                            {line.icon === 'phone' && <Phone className="w-4 h-4 text-emerald-700 shrink-0" />}
+                            {line.icon === 'mail' && <Mail className="w-4 h-4 text-emerald-700 shrink-0" />}
+                            {(!line.icon || line.icon === 'info') && <Info className="w-4 h-4 text-emerald-700 shrink-0" />}
+                            <span className="text-xs font-semibold text-slate-800 truncate">{line.text}</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleFooterExtraLine(line)}
+                              title={isLineVisible ? 'লুকান' : 'দেখান'}
+                              className="p-1.5 text-slate-600 hover:text-emerald-700 rounded-lg"
+                            >
+                              {isLineVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingFooterLineId(line.id);
+                                setFooterLineForm({
+                                  icon: line.icon || 'info',
+                                  text: line.text,
+                                  isActive: line.isActive !== false
+                                });
+                              }}
+                              title="সম্পাদনা"
+                              className="p-1.5 text-slate-600 hover:text-emerald-700 rounded-lg"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteFooterExtraLine(line.id)}
+                              title="মুছে ফেলুন"
+                              className="p-1.5 text-slate-600 hover:text-red-600 rounded-lg"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT: SOCIAL MEDIA LINKS CRUD */}
+            <div className="lg:col-span-6 space-y-6">
+              <form onSubmit={handleSaveSocial} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
+                    <Share2 className="w-5 h-5 text-emerald-700" />
+                    <span>{editingSocialId ? 'সোশ্যাল মিডিয়া সম্পাদনা' : 'নতুন সোশ্যাল মিডিয়া যুক্ত করুন'}</span>
+                  </h3>
+                  {editingSocialId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSocialId(null);
+                        setSocialForm({
+                          platform: 'Facebook',
+                          label: SOCIAL_PLATFORM_META.Facebook.defaultLabel,
+                          url: '',
+                          isActive: true
+                        });
+                      }}
+                      className="text-xs font-bold text-red-600 hover:underline"
+                    >
+                      বাতিল
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">প্ল্যাটফর্ম নির্বাচন করুন</label>
+                  <select
+                    value={socialForm.platform || 'Facebook'}
+                    onChange={(e) => {
+                      const nextPlatform = e.target.value as SocialPlatform;
+                      const prevDefault = SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.defaultLabel;
+                      const nextDefault = SOCIAL_PLATFORM_META[nextPlatform]?.defaultLabel || '';
+                      const shouldAutoLabel = !socialForm.label || socialForm.label === prevDefault;
+                      setSocialForm({
+                        ...socialForm,
+                        platform: nextPlatform,
+                        label: shouldAutoLabel ? nextDefault : socialForm.label
+                      });
+                    }}
+                    className="w-full p-3 rounded-xl border border-slate-200 text-sm font-bold outline-none focus:border-emerald-600"
+                  >
+                    {(Object.keys(SOCIAL_PLATFORM_META) as SocialPlatform[]).map((platformKey) => (
+                      <option key={platformKey} value={platformKey}>
+                        {SOCIAL_PLATFORM_META[platformKey].nameBn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">প্রদর্শিত নাম / লেবেল (Label)</label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={socialForm.label || ''}
+                    onChange={(e) => setSocialForm({ ...socialForm, label: e.target.value })}
+                    placeholder={SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.defaultLabel}
+                    className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">প্রোফাইল / পেজ লিংক (URL) *</label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={socialForm.url || ''}
+                    onChange={(e) => setSocialForm({ ...socialForm, url: e.target.value })}
+                    placeholder={SOCIAL_PLATFORM_META[(socialForm.platform || 'Facebook') as SocialPlatform]?.placeholderUrl}
+                    className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono font-semibold outline-none focus:border-emerald-600"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    সম্পূর্ণ লিংক দিন (যেমন: https://facebook.com/...)। http/https না দিলে স্বয়ংক্রিয়ভাবে https:// যুক্ত হবে।
+                  </p>
+                </div>
+
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={socialForm.isActive !== false}
+                    onChange={(e) => setSocialForm({ ...socialForm, isActive: e.target.checked })}
+                    className="w-4 h-4 accent-emerald-600 rounded"
+                  />
+                  <span className="text-xs font-bold text-slate-700">পোর্টালের ফুটারে প্রদর্শন করুন (সক্রিয়)</span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{editingSocialId ? 'লিংক আপডেট করুন' : 'ফুটারে সংযুক্ত করুন'}</span>
+                </button>
+              </form>
+
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-black text-slate-900 text-lg">
+                    সংরক্ষিত সোশ্যাল মিডিয়া তালিকা ({socialLinks.length})
+                  </h3>
+                  {socialLinks.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreDefaultSocials}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-xl border border-emerald-200 transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> ডিফল্ট লিংক লোড করুন
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  {socialLinks.map((item) => {
+                    const meta = SOCIAL_PLATFORM_META[item.platform] || SOCIAL_PLATFORM_META.Website;
+                    const isVisible = item.isActive !== false;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`bg-white p-4 rounded-2xl border shadow-sm flex items-center justify-between gap-4 transition-opacity ${
+                          isVisible ? 'border-slate-200' : 'border-slate-200 bg-slate-50/70 opacity-75'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${meta.badgeClass}`}>
+                            <SocialPlatformIcon platform={item.platform} className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-black text-slate-900 text-sm truncate">
+                                {item.label || meta.defaultLabel}
+                              </span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                                {item.platform}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                  isVisible
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {isVisible ? 'ফুটারে দৃশ্যমান' : 'লুকানো'}
+                              </span>
+                            </div>
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs font-mono text-emerald-700 hover:underline inline-flex items-center gap-1 truncate max-w-full mt-0.5"
+                            >
+                              <span className="truncate">{item.url}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSocialActive(item)}
+                            title={isVisible ? 'ফুটার থেকে লুকান' : 'ফুটারে প্রদর্শন করুন'}
+                            className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                          >
+                            {isVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSocialId(item.id);
+                              setSocialForm({
+                                platform: item.platform,
+                                label: item.label,
+                                url: item.url,
+                                isActive: item.isActive !== false
+                              });
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            title="সম্পাদনা করুন"
+                            className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSocial(item.id)}
+                            title="মুছে ফেলুন"
+                            className="p-2 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {socialLinks.length === 0 && (
+                    <div className="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-sm text-slate-500">
+                      কোনো সোশ্যাল মিডিয়া লিংক যুক্ত করা নেই।
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>

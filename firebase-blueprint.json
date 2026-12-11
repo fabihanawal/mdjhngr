@@ -120,21 +120,32 @@
     },
     "CandidateProfile": {
       "title": "CandidateProfile",
-      "description": "Profile, vision and manifesto of Chairman candidate Jahangir Alam",
+      "description": "Profile, vision, manifesto and footer display settings of Chairman candidate",
       "type": "object",
       "properties": {
-        "name": { "type": "string", "maxLength": 100 },
-        "title": { "type": "string", "maxLength": 100 },
-        "constituency": { "type": "string", "maxLength": 150 },
-        "slogan": { "type": "string", "maxLength": 250 },
+        "name": { "type": "string", "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "union": { "type": "string", "maxLength": 150 },
+        "upazila": { "type": "string", "maxLength": 100 },
+        "district": { "type": "string", "maxLength": 100 },
+        "slogan": { "type": "string", "maxLength": 300 },
+        "sloganSecondary": { "type": "string", "maxLength": 300 },
         "image": { "type": "string", "maxLength": 500000 },
+        "bannerImage": { "type": "string", "maxLength": 500000 },
         "bio": { "type": "string", "maxLength": 3000 },
         "vision": { "type": "string", "maxLength": 3000 },
         "phone": { "type": "string", "maxLength": 50 },
         "email": { "type": "string", "maxLength": 100 },
-        "officeAddress": { "type": "string", "maxLength": 300 }
+        "officeAddress": { "type": "string", "maxLength": 300 },
+        "footerShowImage": { "type": "boolean" },
+        "footerShowSlogan": { "type": "boolean" },
+        "footerShowAddress": { "type": "boolean" },
+        "footerShowHotline": { "type": "boolean" },
+        "footerShowSocial": { "type": "boolean" },
+        "footerSocialHeading": { "type": "string", "maxLength": 120 },
+        "footerExtraLines": { "type": "array" }
       },
-      "required": ["name", "constituency"]
+      "required": ["name"]
     },
     "EmergencyContact": {
       "title": "EmergencyContact",

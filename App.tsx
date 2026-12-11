@@ -12,7 +12,9 @@ import {
   AlertCircle,
   Phone,
   MapPin,
-  Heart
+  Heart,
+  Mail,
+  Info
 } from 'lucide-react';
 import LandingPage from './components/LandingPage';
 import ReportForm from './components/ReportForm';
@@ -750,35 +752,73 @@ const Footer: React.FC<{ candidate: CandidateProfile; socialLinks: SocialLink[] 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-10 pb-12 border-b border-slate-800">
           
-          {/* Col 1: Candidate Slogan & Social Media */}
+          {/* Col 1: Candidate Slogan, Address, Hotline, Custom Info & Social Media */}
           <div className="md:col-span-2 space-y-5">
-            <div className="flex items-center space-x-3">
-              <img 
-                src={candidate.image || '/assets/aistudio/FB_IMG_1793299488752_13af9b31.jpg'} 
-                alt={candidate.name} 
-                className="w-12 h-12 rounded-xl object-cover border-2 border-emerald-500"
-              />
-              <div>
-                <h4 className="font-black text-xl text-white">{candidate.name}</h4>
-                <p className="text-xs text-emerald-400 font-bold">{candidate.designation} • {candidate.union}</p>
+            {( (candidate.footerShowImage !== false && candidate.image?.trim()) || candidate.name?.trim() || candidate.designation?.trim() || candidate.union?.trim() ) && (
+              <div className="flex items-center space-x-3">
+                {candidate.footerShowImage !== false && candidate.image?.trim() && (
+                  <img 
+                    src={candidate.image.trim()} 
+                    alt={candidate.name || 'প্রার্থী'} 
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 rounded-xl object-cover border-2 border-emerald-500 shrink-0"
+                  />
+                )}
+                <div>
+                  {candidate.name?.trim() && (
+                    <h4 className="font-black text-xl text-white">{candidate.name}</h4>
+                  )}
+                  {(candidate.designation?.trim() || candidate.union?.trim()) && (
+                    <p className="text-xs text-emerald-400 font-bold">
+                      {[candidate.designation?.trim(), candidate.union?.trim()].filter(Boolean).join(' • ')}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-            <p className="text-slate-400 text-sm leading-relaxed max-w-md">
-              "{candidate.slogan} {candidate.sloganSecondary ? `— ${candidate.sloganSecondary}` : ''}"
-            </p>
-            <div className="text-xs text-slate-400 space-y-1">
-              <p className="flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-emerald-400" /> {candidate.officeAddress}
-              </p>
-              <p className="flex items-center gap-1.5">
-                <Phone className="w-3.5 h-3.5 text-emerald-400" /> হটলাইন: {candidate.phone || '০১৭১১-XXXXXX'}
-              </p>
-            </div>
+            )}
 
-            {activeSocialLinks.length > 0 && (
+            {candidate.footerShowSlogan !== false && (candidate.slogan?.trim() || candidate.sloganSecondary?.trim()) && (
+              <p className="text-slate-400 text-sm leading-relaxed max-w-md">
+                &ldquo;{[candidate.slogan?.trim(), candidate.sloganSecondary?.trim()].filter(Boolean).join(' — ')}&rdquo;
+              </p>
+            )}
+
+            {(
+              (candidate.footerShowAddress !== false && Boolean(candidate.officeAddress?.trim())) ||
+              (candidate.footerShowHotline !== false && Boolean(candidate.phone?.trim())) ||
+              (candidate.footerExtraLines || []).some(line => line.isActive !== false && line.text?.trim())
+            ) && (
+              <div className="text-xs text-slate-400 space-y-1.5">
+                {candidate.footerShowAddress !== false && candidate.officeAddress?.trim() && (
+                  <p className="flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>{candidate.officeAddress.trim()}</span>
+                  </p>
+                )}
+                {candidate.footerShowHotline !== false && candidate.phone?.trim() && (
+                  <p className="flex items-start gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>হটলাইন: {candidate.phone.trim()}</span>
+                  </p>
+                )}
+                {(candidate.footerExtraLines || [])
+                  .filter(line => line.isActive !== false && line.text?.trim())
+                  .map(line => (
+                    <p key={line.id} className="flex items-start gap-1.5">
+                      {line.icon === 'map' && <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                      {line.icon === 'phone' && <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                      {line.icon === 'mail' && <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                      {(!line.icon || line.icon === 'info') && <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                      <span>{line.text.trim()}</span>
+                    </p>
+                  ))}
+              </div>
+            )}
+
+            {candidate.footerShowSocial !== false && activeSocialLinks.length > 0 && (
               <div className="pt-2">
                 <h5 className="font-black text-[11px] uppercase tracking-widest text-emerald-400 mb-3">
-                  সামাজিক যোগাযোগ মাধ্যম
+                  {candidate.footerSocialHeading?.trim() || 'সামাজিক যোগাযোগ মাধ্যম'}
                 </h5>
                 <div className="flex flex-wrap items-center gap-2.5">
                   {activeSocialLinks.map((link) => {

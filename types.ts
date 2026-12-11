@@ -62,6 +62,13 @@ export interface Slide {
   ctaLink?: string;
 }
 
+export interface FooterExtraLine {
+  id: string;
+  icon?: 'map' | 'phone' | 'mail' | 'info';
+  text: string;
+  isActive?: boolean;
+}
+
 export interface CandidateProfile {
   name: string;
   designation: string;
@@ -84,6 +91,13 @@ export interface CandidateProfile {
   officeAddress: string;
   wards?: string[];
   authorizedEmails?: string[];
+  footerShowImage?: boolean;
+  footerShowSlogan?: boolean;
+  footerShowAddress?: boolean;
+  footerShowHotline?: boolean;
+  footerShowSocial?: boolean;
+  footerSocialHeading?: string;
+  footerExtraLines?: FooterExtraLine[];
 }
 
 // Backward-compatible alias for existing code
